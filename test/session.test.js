@@ -248,12 +248,12 @@ test('the hook reads the answer: a wrong sum or citations, offline, and never st
   assert.ok(!/enrolled|Smith|Jones|jobs ran|128 \+|2 \+ 2/.test(log), 'the answer is not stored'); // not a bare 128: a hash or a time can contain it
 });
 
-test('the hook says once a session that some files are in languages it does not read', () => {
+test('the hook says once a session that there are files it cannot parse', () => {
   const d = repo();
   write(d, 'tools/gen.py', 'import os\n'); write(d, 'tools/build.sh', 'true\n');
   const data = tmp('doomdiff-data-');
   const fire = (event, sid, more = {}) => hook(data, { session_id: sid, cwd: d, hook_event_name: event, prompt_id: 'p', background_tasks: [], last_assistant_message: 'Done.', ...more });
-  const line = '2 files in this repository in a language doomdiff does not read (1 .py, 1 .sh), imports not checked';
+  const line = '2 files in this repository that doomdiff cannot parse (1 .py, 1 .sh), imports not checked';
   fire('SessionStart', 'a');
   const before = snapshotGitDir(d);
   assert.strictEqual(fire('Stop', 'a'), '', 'a prompt that changed nothing: nothing was checked, nothing to say');
@@ -273,7 +273,7 @@ test('the hook says once a session that some files are in languages it does not 
     { systemMessage: `doomdiff: 1 import dangling · 1 arithmetic drift: 2 + 2 = 5, should be 4 · ${line} · 1 citation in that answer, not looked up. Run \`doomdiff text <file>\` to check it.` });
 });
 
-test('a language that arrives in mid-session is mentioned when it arrives', () => {
+test('a kind of file that arrives in mid-session is mentioned when it arrives', () => {
   const d = repo();
   const data = tmp('doomdiff-data-');
   const fire = (event) => hook(data, { session_id: 'c', cwd: d, hook_event_name: event, prompt_id: 'p', background_tasks: [], last_assistant_message: 'Done.' });
@@ -281,7 +281,7 @@ test('a language that arrives in mid-session is mentioned when it arrives', () =
   write(d, 'src/x.ts', 'export {};\n');
   assert.strictEqual(fire('Stop'), '', 'JavaScript and TypeScript only: silent');
   write(d, 'native/x.c', 'int x;\n');
-  assert.match(said(fire('Stop')).systemMessage, /^doomdiff: 1 file in this repository in a language doomdiff does not read \(\.c\), imports not checked$/);
+  assert.match(said(fire('Stop')).systemMessage, /^doomdiff: 1 file in this repository that doomdiff cannot parse \(\.c\), imports not checked$/);
   write(d, 'native/x.c', 'int y;\n');
   assert.strictEqual(fire('Stop'), '');
 });

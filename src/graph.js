@@ -6,12 +6,12 @@ const path = require('path');
 const { extractImports } = require('./imports');
 
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
-// Source files in languages extractImports cannot read. No such list is ever
-// complete, so the report line says that too.
-const UNREAD = new RegExp(`\\.(${[
-  'vue svelte astro mdx py go rb java rs php cs swift kt kts',
-  'c h cpp hpp cc m mm dart scala ex exs erl lua pl r sh sql groovy clj hs ml zig nim',
-].join(' ').split(' ').join('|')})$`, 'i');
+// Files that are not counted as unread: docs, data, markup, styles, images, fonts
+// and archives. Everything else extractImports cannot parse is counted, so a new
+// language needs no change here. (.mdx, .html and stylesheets can pull in other
+// files; they are left out on purpose, and the report line says so.)
+const NOT_CODE = new Set(('.md .mdx .txt .json .jsonc .yml .yaml .toml .lock .csv .tsv .xml .html .css .scss .sass .less ' +
+  '.svg .png .jpg .jpeg .gif .webp .ico .woff .woff2 .ttf .otf .pdf .zip .gz').split(' '));
 const MAX_BYTES = 1024 * 1024;
 
 // `only`: if given, read just these files. Reading is the slow part on Windows (~1-2ms
@@ -48,29 +48,32 @@ async function buildGraph({ root, files, resolver, only = null }) {
   return { edges, dynamic, skippedLarge, scanned };
 }
 
-// How many such files, by extension, and one of them; null when there are none.
+// Files whose imports cannot be read: how many, the three commonest extensions, and
+// one of them. Null when there are none.
 function countUnread(paths) {
   const byExt = new Map();
   let first = null;
   let n = 0;
   for (const f of paths) {
-    if (f.includes('node_modules/')) continue;
-    const m = UNREAD.exec(f);
-    if (!m) continue;
+    if (f.includes('node_modules/') || SOURCE_EXT.test(f)) continue;
+    // No extension: Makefile, and dotfiles such as .gitignore and .editorconfig.
+    const ext = path.posix.extname(f).toLowerCase();
+    if (ext.length < 2 || NOT_CODE.has(ext) || path.posix.basename(f) === '.env.example') continue;
     n++;
-    const ext = `.${m[1].toLowerCase()}`;
     byExt.set(ext, (byExt.get(ext) || 0) + 1);
     if (first === null || f < first) first = f;
   }
   if (!n) return null;
-  const kinds = [...byExt].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).map(([e, k]) => (byExt.size > 1 ? `${k} ${e}` : e)).join(', ');
+  const sorted = [...byExt].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
+  const more = sorted.length - 3;
+  const kinds = sorted.slice(0, 3).map(([e, k]) => (sorted.length > 1 ? `${k} ${e}` : e)).join(', ') + (more > 0 ? ` and ${more} more kind${more === 1 ? '' : 's'}` : '');
   return { n, kinds, first };
 }
 
 // The line for "not checked".
-function unreadLanguages(paths) {
+function unreadFiles(paths) {
   const u = countUnread(paths);
-  return u && `${u.n} file${u.n === 1 ? '' : 's'} in a language doomdiff does not read (${u.kinds}), so their imports were not checked, e.g. ${u.first}. It knows a fixed list of languages; any outside that list are not detected`;
+  return u && `${u.n} file${u.n === 1 ? '' : 's'} doomdiff cannot parse (${u.kinds}), so their imports were not checked, e.g. ${u.first}. That is every file it cannot parse, except docs (.mdx too), data, HTML, styles, images, fonts, archives and files with no extension`;
 }
 
-module.exports = { buildGraph, countUnread, unreadLanguages, SOURCE_EXT };
+module.exports = { buildGraph, countUnread, unreadFiles, SOURCE_EXT };

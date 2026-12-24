@@ -135,7 +135,7 @@ function inlineText(message) {
 // `unread` (from countUnread) is likewise passed only once a session.
 function inlineLine({ code = null, said = null, told = false, unread = null }) {
   const parts = [code, said && said.wrong].filter(Boolean);
-  if (unread) parts.push(`${pl(unread.n, 'file')} in this repository in a language doomdiff does not read (${unread.kinds}), imports not checked`);
+  if (unread) parts.push(`${pl(unread.n, 'file')} in this repository that doomdiff cannot parse (${unread.kinds}), imports not checked`);
   const n = said ? said.citations : 0;
   const teach = n > 0 && !told;
   if (teach) parts.push(`${pl(n, 'citation')} in that answer, not looked up. Run \`doomdiff text <file>\` to check ${n === 1 ? 'it' : 'them'}.`);

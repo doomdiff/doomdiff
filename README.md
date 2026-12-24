@@ -285,8 +285,7 @@ are no findings it shows how many things were not checked.
 something else is being reported. `--verbose` lists them.
 
 **not checked.** What this particular run could not see, for example a gitignored
-`.env` or a computed `import()`. It appears whenever it applies, and only then. Source files in other languages apply
-on every run.
+`.env` or a computed `import()`. It appears whenever it applies, and only then.
 
 ## Quiet by default
 
@@ -294,13 +293,13 @@ This is about the code checks. `doomdiff text` always prints a report.
 
 If nothing is outside scope, nothing dangles, nothing was added quietly and nothing
 was skipped, doomdiff prints nothing and exits 0. Silence means it found nothing and
-knows of nothing it could not check. If there are no findings but something could not
+knows of nothing it could not check in this change. If there are no findings but something could not
 be checked, it prints the headline, the changes line and the not-checked lines
 (sometimes commit groups too), and still exits 0.
 
-A repository with source files in a language doomdiff knows it cannot read is therefore
-never silent: every run counts them and names one. It recognises those languages from a
-fixed list (see Limits), so one outside the list can still go unmentioned.
+Files doomdiff cannot parse, such as Python or a shell script, are mentioned only when
+a file was deleted or renamed, or when undo commands are printed. Those are the only
+times such a file could be hiding a dangling import, so an ordinary edit stays silent.
 
 | exit | meaning |
 |---|---|
@@ -387,12 +386,12 @@ These are what doomdiff does not see. When one applies to a run, the report says
 so, except where a limit below says it doesn't.
 
 - **JavaScript and TypeScript only, in git.** Imports are only looked for in
-  `.ts .tsx .js .jsx .mjs .cjs .mts .cts` files. If the repository has files in another
-  language on this list, every run says how many and names one:
-  `.vue .svelte .astro .mdx .py .go .rb .java .rs .php .cs .swift .kt .kts .c .h .cpp
-  .hpp .cc .m .mm .dart .scala .ex .exs .erl .lua .pl .r .sh .sql .groovy .clj .hs .ml
-  .zig .nim`. The list is not exhaustive. A repository whose only other language is
-  outside it gets no such line.
+  `.ts .tsx .js .jsx .mjs .cjs .mts .cts` files. When a file was deleted or renamed, or
+  undo commands are printed, the run counts every file it cannot parse, in any language,
+  with the three commonest extensions and one example.
+- **Some files that can import others are not in that count.** It leaves out docs, data,
+  HTML, styles, images, fonts, archives and files with no extension. Most of those import
+  nothing, but `.mdx`, HTML and stylesheets can, and doomdiff does not check them.
 - **Imports are found by pattern, not by parsing.** It reads `import`, `export … from`
   and `require` statements, after stripping comments, with regular expressions. This is
   true of every run, so the report does not repeat it.
@@ -455,10 +454,10 @@ Stop says: doomdiff: 2 imports dangling · 1 quiet addition
 
 For code it is the headline only: counts and nouns, one line. A clean prompt shows
 nothing, apart from two things it mentions once per session: citations (below), and
-files in languages doomdiff does not read, at the first prompt that changes files:
+files doomdiff cannot parse, at the first prompt that changes files:
 
 ```
-Stop says: doomdiff: 12 files in this repository in a language doomdiff does not read (.py), imports not checked
+Stop says: doomdiff: 12 files in this repository that doomdiff cannot parse (.py), imports not checked
 ```
 
 When a background agent was running, the line names it

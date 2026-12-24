@@ -8,7 +8,7 @@
 // nothing. If Claude's answer itself has a wrong calculation, the same line says
 // so: "1 arithmetic drift: 128 + 94 = 232, should be 222". Citations are mentioned
 // beside something wrong, and on their own only once a session. That check is
-// offline; the hook never uses the network. Files in languages doomdiff cannot read
+// offline; the hook never uses the network. Files doomdiff cannot parse
 // are mentioned once a session too, at the first prompt that changes files.
 // (stdout from UserPromptSubmit or SessionStart would go to Claude's
 // context, so those never print.) Every failure is written to the session log
@@ -71,7 +71,7 @@ async function main() {
   if (event === 'Stop') try { said = require('../text/report').inlineText(payload.last_assistant_message); } catch { /* best effort */ }
   if (event === 'Stop') extra.text = { ms: Math.round(performance.now() - textAt), findings: said ? said.findings : 0, citations: said ? said.citations : 0 };
   const toldFile = path.join(dir, 'citations-told'); // once per session
-  const unreadTold = path.join(dir, 'languages-told'); // once per session too
+  const unreadTold = path.join(dir, 'unread-told'); // once per session too
   const speak = (code, unread = null) => {
     if (!code && !said && !unread) return null;
     const out = require('../text/report').inlineLine({ code, said, told: fs.existsSync(toldFile), unread });
@@ -123,8 +123,8 @@ async function main() {
     const { git } = require('../git');
     const env = store.readEnv(repo, [s]);
     // The whole snapshot is listed once a session; after that, only new changes can
-    // bring in a language that was not there.
-    const noneSeen = path.join(s, 'languages-none');
+    // bring in a kind of file that was not there.
+    const noneSeen = path.join(s, 'unread-none');
     const listing = !fs.existsSync(unreadTold) && !fs.existsSync(noneSeen)
       ? git(repo.root, ['ls-tree', '-r', '-z', '--name-only', tree], { env }).then((r) => r.out.split('\0'), () => null)
       : null;

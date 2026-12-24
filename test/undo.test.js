@@ -140,32 +140,39 @@ test('an undo says it does not check types; no undo, no such line', () => {
 });
 const report2 = (d) => spawnSync(process.execPath, [BIN, '--task', 'fix app.ts'], { cwd: d, encoding: 'utf8' }).stdout;
 
-test('a Python repo with a deleted imported file is not silent', () => {
+const COUNTED = 'That is every file it cannot parse, except docs \\(\\.mdx too\\), data, HTML, styles, images, fonts, archives and files with no extension';
+
+test('a Python repo: silent on an ordinary edit, not when an imported file is deleted or renamed', () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'doomdiff-py-')); cleanup.push(d);
   const g = makeGit(d);
   g('init', '-q', '-b', 'main');
-  write(d, 'app.py', 'import util\n'); write(d, 'util.py', 'x = 1\n');
+  write(d, 'app.py', 'import util\n'); write(d, 'util.py', 'x = 1\ny = 2\nz = 3\n');
   g('add', '-A'); g('commit', '-qm', 'base');
-  const run = () => spawnSync(process.execPath, [BIN], { cwd: d, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
-  const line = (n) => new RegExp(`^not checked {5}${n} in a language doomdiff does not read \\(\\.py\\), so their imports were not checked, e\\.g\\. app\\.py\\. It knows a fixed list of languages; any outside that list are not detected$`, 'm');
-  assert.match(run().stdout, line('2 files'), 'even with no changes at all');
-  fs.rmSync(path.join(d, 'util.py'));
-  const r = run();
-  assert.strictEqual(r.status, 0, r.stderr);
-  assert.match(r.stdout, line('1 file'));
+  const run = () => { const r = spawnSync(process.execPath, [BIN], { cwd: d, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }); assert.strictEqual(r.status, 0, r.stderr); return r.stdout; };
+  assert.strictEqual(run(), '', 'no changes');
+  write(d, 'app.py', 'import util\nprint(1)\n');
+  assert.strictEqual(run(), '', 'an edit cannot leave an import dangling');
+  const line = (n) => new RegExp(`^not checked {5}${n} doomdiff cannot parse \\(\\.py\\), so their imports were not checked, e\\.g\\. app\\.py\\. ${COUNTED}$`, 'm');
+  fs.renameSync(path.join(d, 'util.py'), path.join(d, 'helpers.py'));
+  assert.match(run(), line('2 files'), 'renamed');
+  fs.rmSync(path.join(d, 'helpers.py'));
+  assert.match(run(), line('1 file'), 'deleted');
 });
 
-test('the widened list: C, Dart, shell and the rest each count, whatever the case', () => {
-  const exts = 'vue svelte astro mdx py go rb java rs php cs swift kt kts c h cpp hpp cc m mm dart scala ex exs erl lua pl r R sh sql groovy clj hs ml zig nim'.split(' ');
-  for (const e of exts) assert.strictEqual((countUnread([`src/x.${e}`]) || {}).n, 1, e);
-  assert.strictEqual(countUnread(['a.ts', 'b.js', 'c.json', 'd.md', 'e.css', 'Makefile', 'node_modules/x/y.c', 'html', 'x.html']), null);
+test('a deploy script and migrations: silent on an ordinary run, named when an undo is printed', () => {
+  const { d } = repo({ 'deploy.sh': 'true\n', 'migrations-old/1.sql': 'select 1;\n', 'src/other.ts': 'base\n' });
+  const run = (...args) => spawnSync(process.execPath, [BIN, ...args], { cwd: d, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
+  assert.strictEqual(run(), '');
+  assert.strictEqual(run('--task', 'fix app.ts'), '', 'nothing out of scope, so no undo');
+  write(d, 'src/other.ts', 'edited\n');
+  assert.match(run('--task', 'fix app.ts'), /2 files doomdiff cannot parse \(1 \.sh, 1 \.sql\), so their imports were not checked, e\.g\. deploy\.sh/);
 });
 
-test('unread languages: counted by kind, never from node_modules, and no commit groups on their own', () => {
-  const { d, g } = repo({ 'src/a.vue': '<script></script>\n', 'tool.go': 'package main\n', 'z.go': 'package main\n', 'node_modules/x/y.py': 'x\n', 'README.md': 'x\n' });
-  g('commit', '-qam', 'one'); write(d, 'src/b.ts', 'export {};\n'); g('add', 'src/b.ts'); g('commit', '-qm', 'two');
-  const r = spawnSync(process.execPath, [BIN], { cwd: d, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
-  assert.strictEqual(r.status, 0, r.stderr);
-  assert.match(r.stdout, /3 files in a language doomdiff does not read \(2 \.go, 1 \.vue\), so their imports were not checked, e\.g\. src\/a\.vue/);
-  assert.ok(!/^groups/m.test(r.stdout), 'this line alone must not turn the groups on');
+test('what counts: any extension but the ones that are not code, and no language list', () => {
+  const n = (...f) => (countUnread(f) || { n: 0 }).n;
+  for (const e of ['py', 'c', 'dart', 'vue', 'svelte', 'cob', 'made-up', 'R']) assert.strictEqual(n(`src/x.${e}`), 1, e);
+  for (const f of ['a.ts', 'a.d.ts', 'b.jsx', 'c.mts', 'Makefile', 'bin/run', '.gitignore', 'x/.gitattributes', '.editorconfig', '.env.example', 'x/.env.example', 'node_modules/x/y.c',
+    ...'md mdx txt json jsonc yml yaml toml lock csv tsv xml html css scss sass less svg png jpg jpeg gif webp ico woff woff2 ttf otf pdf zip gz PNG'.split(' ').map((e) => `x.${e}`)]) assert.strictEqual(n(f), 0, f);
+  assert.deepStrictEqual(countUnread(['z.go', 'b.go', 'c.go', 'a.py', 'd.py', 'e.rb', 'f.c', 'g.zig']), { n: 8, kinds: '3 .go, 2 .py, 1 .c and 2 more kinds', first: 'a.py' });
+  assert.strictEqual(countUnread(['a.go', 'b.py', 'c.rb', 'd.c']).kinds, '1 .c, 1 .go, 1 .py and 1 more kind');
 });

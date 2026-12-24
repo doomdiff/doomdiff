@@ -83,7 +83,10 @@ what it is and is not
     statements in .ts .tsx .js .jsx .mjs .cjs (.mts .cts) files, not a full
     parse. It misses dynamic imports with computed paths (import(\`./\${x}\`),
     require(name)) and template-literal paths, and imports inside .vue,
-    .svelte, .astro and .mdx files. When those apply, the run says so.
+    .svelte, .astro and .mdx files. When a file was deleted or renamed, or an
+    undo is printed, the run counts the files it cannot parse, except docs
+    (.mdx too), data, HTML, styles, images, fonts, archives and files with no
+    extension.
   - A gitignored .env has no baseline in git, so changes to it cannot be seen.
   - yarn.lock, pnpm-lock.yaml and bun lockfiles are reported as changed, not
     parsed. package-lock.json is parsed.

@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { git, inspect, changeset, readAtCommit } = require('./git');
 const { Resolver } = require('./resolve');
-const { buildGraph, unreadLanguages } = require('./graph');
+const { buildGraph, unreadFiles } = require('./graph');
 const { removedFiles, stillImported, filesWorthReading, unresolvedMentioningRemoved } = require('./checks/stillImported');
 const { quietAdditions, BASE_FILES } = require('./checks/quietAdditions');
 const { outsideScope } = require('./checks/outsideScope');
@@ -152,10 +152,15 @@ async function analyse({ cwd, since, task = null }) {
   } catch { /* unreadable root: nothing to say */ }
   if (ignoredEnv.length) notChecked.push(`${ignoredEnv.join(', ')} ${ignoredEnv.length === 1 ? 'is' : 'are'} gitignored, no baseline to compare`);
 
-  // Said on every run, findings or not: silence means everything was looked at.
-  // Added after the commit groups, which only appear when there is more than this to say.
-  const unread = unreadLanguages(existing);
-  if (unread) notChecked.push(unread);
+  // Files doomdiff cannot parse matter only when something they import may be gone:
+  // a file was deleted or renamed, or the printed undo would do that. Otherwise a
+  // deploy script would end every quiet run. Added after the commit groups, which
+  // only appear when there is more than this to say.
+  const undoPrinted = undo && (undo.safe.length > 0 || undo.destructive);
+  if (removed.size || undoPrinted) {
+    const unread = unreadFiles(existing);
+    if (unread) notChecked.push(unread);
+  }
 
   for (const c of changes) if (c.submodule) notChecked.push(`submodule ${c.path} ${c.status}, its contents are not inspected`);
 
