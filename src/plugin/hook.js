@@ -11,8 +11,10 @@
 // offline; the hook never uses the network. Files doomdiff cannot parse
 // are mentioned once a session too, at the first prompt that changes files.
 // (stdout from UserPromptSubmit or SessionStart would go to Claude's
-// context, so those never print.) Every failure is written to the session log
-// so `doomdiff session` can say what was not recorded.
+// context, so those never print.) Every failure is written to the session log,
+// never shown, so `doomdiff session` can say what was not recorded. That includes
+// one of doomdiff's own files being missing, so only Node's modules are loaded here
+// at the top.
 //
 //   SessionStart      (async) snapshot: the baseline for the first prompt;
 //                     also removes session folders older than 14 days
@@ -25,7 +27,22 @@
 
 const fs = require('fs');
 const path = require('path');
-const store = require('./store');
+
+// Same as store.sessionDir, which may be the thing that cannot be loaded.
+const sessionDir = (data, id) => path.join(data, 'sessions', String(id || 'unknown').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100));
+
+let current = null; // { dir, payload } once there is somewhere to write
+function recordFailure(stage, err) {
+  if (!current) return;
+  const { dir, payload } = current;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'events.jsonl'), JSON.stringify({
+      v: 1, t: Date.now(), event: stage === 'check' ? 'StopFailed' : payload.hook_event_name, session_id: payload.session_id, prompt_id: payload.prompt_id || null, cwd: payload.cwd || null,
+      failed: stage, error: String((err && err.message) || err).split('\n')[0].slice(0, 300), node_ms: sinceStart(),
+    }) + '\n');
+  } catch { /* nowhere to write it */ }
+}
 
 const pick = (t) => ({ id: t.id, type: t.type, status: t.status, description: t.description, agent_type: t.agent_type });
 
@@ -43,7 +60,9 @@ async function main() {
   if (payload.agent_id) return; // inside a subagent: its work belongs to the parent prompt
 
   const event = payload.hook_event_name;
-  const dir = store.sessionDir(data, payload.session_id);
+  const dir = sessionDir(data, payload.session_id);
+  current = { dir, payload };
+  const store = require('./store');
   fs.mkdirSync(dir, { recursive: true });
   const t = Date.now();
   const log = (extra) => fs.appendFileSync(path.join(dir, 'events.jsonl'), JSON.stringify({
@@ -62,13 +81,14 @@ async function main() {
     : { source: payload.source || null };
   if (event === 'SessionStart') store.sweep(data, dir);
 
-  // Claude's answer is read while git is already working on the snapshot. The
+  // Always, whether or not any file changed: most prompts are questions, and the
+  // answer is all there is to check. Claude's answer is read while git is already working on the snapshot. The
   // answer itself is never stored.
   const locating = store.locateRepo(payload.cwd || process.cwd());
   locating.catch(() => {});
   let said = null;
   const textAt = performance.now();
-  if (event === 'Stop') try { said = require('../text/report').inlineText(payload.last_assistant_message); } catch { /* best effort */ }
+  if (event === 'Stop') try { said = require('../text/report').inlineText(payload.last_assistant_message); } catch (e) { extra.text_error = String(e.message || e).split('\n')[0].slice(0, 300); }
   if (event === 'Stop') extra.text = { ms: Math.round(performance.now() - textAt), findings: said ? said.findings : 0, citations: said ? said.citations : 0 };
   const toldFile = path.join(dir, 'citations-told'); // once per session
   const unreadTold = path.join(dir, 'unread-told'); // once per session too
@@ -142,7 +162,12 @@ async function main() {
     // before node starts is not measurable from here).
     fs.appendFileSync(path.join(dir, 'events.jsonl'), JSON.stringify({ v: 1, t: Date.now(), event: 'StopChecked', session_id: payload.session_id, prompt_id: payload.prompt_id || null, said: !!(line || unread || (said && said.wrong)), node_ms: sinceStart() }) + '\n');
     if (line) codeLine = line.replace(/^doomdiff: /, '');
-  } catch { /* the snapshot is recorded; the inline line is best effort */ }
+  } catch (e) {
+    // The snapshot is recorded. Say nothing about the code, and log why.
+    codeLine = null;
+    unread = null;
+    recordFailure('check', e);
+  }
   await speak(codeLine, unread);
 }
 
@@ -158,4 +183,7 @@ function previousSnapshot(dir, key) {
   return best;
 }
 
-main().catch(() => {}).finally(() => process.exit(0));
+const quit = (stage) => (err) => { recordFailure(stage, err); process.exit(0); };
+process.on('uncaughtException', quit('hook'));
+process.on('unhandledRejection', quit('hook'));
+main().catch((e) => recordFailure('hook', e)).finally(() => process.exit(0));

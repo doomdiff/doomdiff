@@ -45,7 +45,7 @@ what it reports, in this order
 exit codes
   0  nothing found (silent, or only "not checked" lines)
   1  findings
-  2  error: not a git repository, unknown ref, bad arguments
+  2  error of any kind, in one line on stderr. DOOMDIFF_DEBUG=1 adds a stack trace.
 
 doomdiff text
   Checks the figures and citations in a markdown or plain text document. Reads

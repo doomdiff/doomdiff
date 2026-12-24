@@ -332,6 +332,25 @@ function citations(text, work, markdownLinks, add, skip) {
     claim(m.index, end);
   }
 
+  // Authors, "Title" (RAID 2020). Films and songs are written almost the same way
+  // (Queen, "Bohemian Rhapsody" (1975)), so it takes two authors or "et al.", and a
+  // venue beside the year.
+  const titled = new RegExp(String.raw`(?<![\p{L}\p{N}])(${AUTHORS}),?\s+(?:["“]([^"“”\n]{8,250})["”]|\*([^*\n]{8,250})\*),?\s*\(((?:[\p{L}&'’.-]+\s+){1,6}?)(${YEAR})\)`, 'gu');
+  const read = [];
+  for (const m of prose.matchAll(titled)) {
+    const lead = LEAD_IN.exec(m[1]);
+    const start = m.index + (lead ? lead[0].length : 0);
+    const authors = text.slice(start, m.index + m[1].length).replace(/\s+/g, ' ');
+    const venue = m[4].trim();
+    const several = /et\s+al/.test(authors) || splitNames(authors).length > 1;
+    const isVenue = /(?<!\p{L})\p{Lu}[\p{L}&]*\p{Lu}/u.test(venue) || /\b(?:proc|journal|conference|symposium|workshop|transactions|review|letters|press|nature|science)\b/i.test(venue);
+    if (!several || !isVenue || MONTH.test(venue) || splitNames(authors).some(isPlace)) continue;
+    const end = m.index + m[0].length;
+    add('citation', start, end, { title: tidy(m[2] || m[3]), titleFrom: m[2] ? 'quotes' : 'emphasis', authors, year: Number(m[5]), form: 'inline', evidence: 'authors, title and venue' });
+    read.push([start, end]);
+  }
+  for (const [a, b] of read) claim(a, b);
+
   // "Smith et al. (2020)", "Smith et al., 2020", "Smith et al., *Nature* 2020", "Smith and colleagues (2020)"
   const narrative = new RegExp(String.raw`(?<![\p{L}\p{N}])(${FULL}(?:(?:,\s*(?:&|and)?\s*|\s+(?:&|and)\s+)${FULL}){0,3})(?:,?\s+et\s+al\b\.?|\s+and\s+(?:colleagues|co-?workers|coauthors))(?:['’]s)?,?\s*(?:[*_]?\p{Lu}[\p{L}&. ]{1,40}?[*_]?,?\s+)?[([]?(${YEAR})[a-z]?(?:${PAGES})?[)\]]?(?!\d)`, 'gu');
   const spans = [];

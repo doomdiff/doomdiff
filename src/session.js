@@ -115,7 +115,7 @@ async function sessionReport({ cwd, data = null, sessionId = null, list = false 
   let repo;
   try { repo = await store.locateRepo(cwd); } catch { throw new UserError('not inside a git repository.'); }
   const searched = dataDirs(data);
-  const all = loadSessions(searched).filter((s) => s.events.some((e) => e.key === repo.key));
+  const all = loadSessions(searched).filter((s) => s.events.some((e) => e.key === repo.key || (e.failed && e.cwd && store.inside(e.cwd, repo.root))));
   all.sort((a, b) => b.last - a.last);
   // Written by the hook launcher when it ran but could not find node.
   let nodeMissing = null;
@@ -145,7 +145,11 @@ async function sessionReport({ cwd, data = null, sessionId = null, list = false 
       prompts.push(p); pending.push(p); promptById.set(e.prompt_id, p);
       continue;
     }
-    if (e.key !== repo.key) continue;
+    // The hook ran but failed before it knew which repository this was.
+    const failedHere = e.failed && !e.key && e.cwd && store.inside(e.cwd, repo.root);
+    if (failedHere && e.event === 'SessionStart') { notChecked.push(`the session-start snapshot failed: ${e.error}`); continue; }
+    if (failedHere && e.event === 'StopFailed') { const p = promptById.get(e.prompt_id); notChecked.push(`the check at the end of ${p ? `prompt ${p.n}` : 'a prompt'} failed, so no line was shown for it: ${e.error}`); continue; }
+    if (e.key !== repo.key && !(failedHere && e.event === 'Stop')) continue;
     if (e.event === 'Stop') {
       let p = promptById.get(e.prompt_id);
       if (!p) { p = { n: ++n, id: e.prompt_id, t: e.t, text: null, stopped: false }; prompts.push(p); pending.push(p); promptById.set(e.prompt_id, p); }

@@ -108,6 +108,16 @@ test('never invents a citation: a name and a year need something to confirm them
   assert.deepStrictEqual(why('Smith (2020) differs from Tokyo (2021).\n\n## References\n\nSmith, J. (2020). A title here. Journal, 3.'), ['reference list', 'reference list']);
 });
 
+test('authors, a quoted title, and a venue with the year', () => {
+  const c = one('see Feldthaus, Schäfer and Tip, "Efficient Construction of Call Graphs" (ICSE 2013), which', 'citation');
+  assert.deepStrictEqual([c.authors, c.title, c.year, c.evidence], ['Feldthaus, Schäfer and Tip', 'Efficient Construction of Call Graphs', 2013, 'authors, title and venue']);
+  assert.strictEqual(one('Vaswani et al., *Attention Is All You Need* (NeurIPS 2017)', 'citation').title, 'Attention Is All You Need');
+  for (const s of ['Queen, "Bohemian Rhapsody" (1975)', 'Lennon and McCartney, "Let It Be Me Now" (1970)', 'Lennon, "Working Class Hero" (EMI 1970)', 'Paris and London, "A Tale of Cities" (BBC 1980)']) {
+    none(s, 'citation');
+    assert.strictEqual(extract(s).skipped.length, 1, `${s}: stated, not dropped`);
+  }
+});
+
 test('"et al." in the shapes people write it', () => {
   for (const s of ['Smith et al. (2020) showed', 'In Smith et al., 2020, we', 'as [Smith et al., 2020] say', "Smith et al.'s (2020) view", 'Smith and colleagues (2020)', '(Smith et al., *Patterns* 2020)', '[Smith et al. (2020)](https://a.co/p)']) {
     const c = one(s, 'citation');

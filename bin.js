@@ -6,16 +6,32 @@
 //
 // Exit codes: 0 nothing found (silent, or only "not checked" lines)
 //             1 findings
-//             2 error (bad ref, not a git repo, bad arguments)
+//             2 error, of any kind: a bad ref, bad arguments, or doomdiff itself failing
+// An error is one line on stderr. DOOMDIFF_DEBUG=1 adds the stack trace.
 
 // More threads for parallel file reads; must be set before any async fs call.
 if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = '16';
 
-const { analyse, hasFindings } = require('./src/run');
-const { renderText } = require('./src/report/text');
-const { renderJson } = require('./src/report/json');
-const { UserError } = require('./src/errors');
-const { HELP } = require('./src/help');
+// Node exits 1 on a crash, which here means "findings". So nothing is loaded until
+// this can catch it, not even doomdiff's own files.
+function fail(err) {
+  const known = UserError && err instanceof UserError;
+  const message = String((err && err.message) || err || 'unknown error');
+  process.stderr.write(`doomdiff: ${known ? message : message.split('\n')[0]}\n`);
+  if (process.env.DOOMDIFF_DEBUG === '1' && err && err.stack) process.stderr.write(`${err.stack}\n`);
+  process.exitCode = 2;
+}
+process.on('uncaughtException', (err) => { fail(err); process.exit(2); });
+process.on('unhandledRejection', (err) => { fail(err); process.exit(2); });
+
+let UserError; let analyse; let hasFindings; let renderText; let renderJson; let HELP;
+function load() {
+  ({ UserError } = require('./src/errors'));
+  ({ analyse, hasFindings } = require('./src/run'));
+  ({ renderText } = require('./src/report/text'));
+  ({ renderJson } = require('./src/report/json'));
+  ({ HELP } = require('./src/help'));
+}
 
 function parseArgs(argv) {
   const opts = { since: 'main', task: null, verbose: false, timing: false, json: false, help: false, version: false };
@@ -128,6 +144,7 @@ async function text(argv) {
 async function main() {
   let opts;
   try {
+    load();
     if (process.argv[2] === 'text') { await text(process.argv.slice(3)); return; }
     if (process.argv[2] === 'session') { await session(process.argv.slice(3)); return; }
     opts = parseArgs(process.argv.slice(2));
@@ -147,13 +164,7 @@ async function main() {
     }
     process.exitCode = hasFindings(report) ? 1 : 0;
   } catch (err) {
-    if (err instanceof UserError) {
-      process.stderr.write(`doomdiff: ${err.message}\n`);
-      process.exitCode = 2;
-    } else {
-      process.stderr.write(`doomdiff: internal error\n${err.stack}\n`);
-      process.exitCode = 2;
-    }
+    fail(err);
   }
 }
 

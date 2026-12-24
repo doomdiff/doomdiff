@@ -305,7 +305,7 @@ times such a file could be hiding a dangling import, so an ordinary edit stays s
 |---|---|
 | 0 | nothing found (silent, or only "not checked") |
 | 1 | findings |
-| 2 | error: not a git repository, unknown ref, bad arguments |
+| 2 | error of any kind: not a git repository, unknown ref, bad arguments, or doomdiff itself failing |
 
 `--json` prints a report object every time. Its `status` is `clean`,
 `not-fully-checked` or `findings`, and the undo commands are included as argv
@@ -541,10 +541,12 @@ on-access antivirus scanning. The log records, per prompt, whether files changed
 and what the hook cost, so real sessions will show how often the fast path
 applies.
 
-Reading Claude's answer runs while git is already working. This was measured
-separately, on a clone of this repository, not the app in the table above, so don't add
-the two together exactly. Over 15 alternating pairs against the version without it, it added nothing measurable for a plain answer,
-11 ms for a short answer with sums, and 116 ms for a 4.7 KB report with citations.
+**Checking the answer happens on every prompt,** including the ones that change no files,
+and runs while git is already working. This was measured separately, on a clone of this
+repository, not the app in the table above, so don't add the two together exactly. Added
+time on a prompt that changed no files, over 15 alternating pairs with the check on and
+off: nothing measurable for an answer with no figures, 88 ms for a sum and two citations,
+and 141 ms for a 4.7 KB report with citations.
 
 **What it stores, and where.** Everything goes in the plugin's data folder
 (`~/.claude/plugins/data/doomdiff…/sessions/<session id>/`), never in your
@@ -600,7 +602,15 @@ built yet:
 npm test                       # node --test, no dependencies
 node test/bench.js 3000 11     # timing on a generated repo
 node test/fixture.js           # build the trap repo in a temp dir and print its path
+DOOMDIFF_DEBUG=1               # set this to get the stack trace with an error
 ```
+
+**Run doomdiff from a copy when you work on doomdiff.** Run on its own repository, it
+loads the very files you are editing. Delete or break one and it can only say, for
+example, `doomdiff: Cannot find module './src/errors'`, not report the import you left
+dangling. The plugin has the same problem: its hook goes quiet, and the reason is only in
+the session log. Clone the repository somewhere else, and use that clone's `bin.js` and
+`--plugin-dir`.
 
 ## Contributing
 
