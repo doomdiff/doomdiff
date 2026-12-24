@@ -1,0 +1,58 @@
+{
+  "description": "doomdiff: snapshot the working tree when each prompt ends, and say in one line if the prompt left a dangling import or a quiet addition. Started through git (which doomdiff needs anyway) so a machine without node gets silence, not an error on every turn. No model calls.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.doomdiff-hook=!f() { unset GIT_CONFIG_PARAMETERS GIT_PREFIX GIT_EDITOR; if command -v node >/dev/null 2>&1; then node \"$1\" 2>/dev/null; elif [ -n \"$CLAUDE_PLUGIN_DATA\" ]; then mkdir -p \"$CLAUDE_PLUGIN_DATA\" 2>/dev/null && date -u +%Y-%m-%dT%H:%M:%SZ > \"$CLAUDE_PLUGIN_DATA/node-missing\" 2>/dev/null; fi; exit 0; }; f",
+              "doomdiff-hook",
+              "${CLAUDE_PLUGIN_ROOT}/src/plugin/hook.js"
+            ],
+            "async": true,
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.doomdiff-hook=!f() { unset GIT_CONFIG_PARAMETERS GIT_PREFIX GIT_EDITOR; if command -v node >/dev/null 2>&1; then node \"$1\" 2>/dev/null; elif [ -n \"$CLAUDE_PLUGIN_DATA\" ]; then mkdir -p \"$CLAUDE_PLUGIN_DATA\" 2>/dev/null && date -u +%Y-%m-%dT%H:%M:%SZ > \"$CLAUDE_PLUGIN_DATA/node-missing\" 2>/dev/null; fi; exit 0; }; f",
+              "doomdiff-hook",
+              "${CLAUDE_PLUGIN_ROOT}/src/plugin/hook.js"
+            ],
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.doomdiff-hook=!f() { unset GIT_CONFIG_PARAMETERS GIT_PREFIX GIT_EDITOR; if command -v node >/dev/null 2>&1; then node \"$1\" 2>/dev/null; elif [ -n \"$CLAUDE_PLUGIN_DATA\" ]; then mkdir -p \"$CLAUDE_PLUGIN_DATA\" 2>/dev/null && date -u +%Y-%m-%dT%H:%M:%SZ > \"$CLAUDE_PLUGIN_DATA/node-missing\" 2>/dev/null; fi; exit 0; }; f",
+              "doomdiff-hook",
+              "${CLAUDE_PLUGIN_ROOT}/src/plugin/hook.js"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

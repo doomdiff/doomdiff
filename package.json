@@ -1,0 +1,40 @@
+{
+  "name": "doomdiff",
+  "version": "0.1.0",
+  "description": "What an AI coding session actually changed, from git and the file system: dangling imports, files outside the task, quiet dependency and config changes. No model calls; never writes to your repository.",
+  "keywords": [
+    "git",
+    "diff",
+    "ai",
+    "claude-code",
+    "code-review",
+    "cli",
+    "imports"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/doomdiff/doomdiff.git"
+  },
+  "homepage": "https://github.com/doomdiff/doomdiff#readme",
+  "bugs": {
+    "url": "https://github.com/doomdiff/doomdiff/issues"
+  },
+  "bin": {
+    "doomdiff": "bin.js"
+  },
+  "main": "src/run.js",
+  "files": [
+    "bin.js",
+    "src/",
+    ".claude-plugin/",
+    "hooks/"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "type": "commonjs"
+}

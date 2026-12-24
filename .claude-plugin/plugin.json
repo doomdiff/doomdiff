@@ -1,0 +1,5 @@
+{
+  "name": "doomdiff",
+  "version": "0.1.0",
+  "description": "Records what each prompt changed in your git working tree, by snapshotting when each prompt ends. Facts only: no model calls, never writes to your repository. Run `doomdiff session` to see the report."
+}
