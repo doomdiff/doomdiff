@@ -8,9 +8,9 @@ const { extractImports } = require('./imports');
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
 // Files that are not counted as unread: docs, data, markup, styles, images, fonts
 // and archives. Everything else extractImports cannot parse is counted, so a new
-// language needs no change here. (.mdx, .html and stylesheets can pull in other
-// files; they are left out on purpose, and the report line says so.)
-const NOT_CODE = new Set(('.md .mdx .txt .json .jsonc .yml .yaml .toml .lock .csv .tsv .xml .html .css .scss .sass .less ' +
+// language needs no change here. (HTML and stylesheets can pull in other files; they
+// are left out on purpose, and the report line says so.)
+const NOT_CODE = new Set(('.md .txt .json .jsonc .yml .yaml .toml .lock .csv .tsv .xml .html .css .scss .sass .less ' +
   '.svg .png .jpg .jpeg .gif .webp .ico .woff .woff2 .ttf .otf .pdf .zip .gz').split(' '));
 const MAX_BYTES = 1024 * 1024;
 
@@ -73,7 +73,7 @@ function countUnread(paths) {
 // The line for "not checked".
 function unreadFiles(paths) {
   const u = countUnread(paths);
-  return u && `${u.n} file${u.n === 1 ? '' : 's'} doomdiff cannot parse (${u.kinds}), so their imports were not checked, e.g. ${u.first}. That is every file it cannot parse, except docs (.mdx too), data, HTML, styles, images, fonts, archives and files with no extension`;
+  return u && `${u.n} file${u.n === 1 ? '' : 's'} doomdiff cannot parse (${u.kinds}), so their imports were not checked, e.g. ${u.first}. That is every file it cannot parse, except docs, data, HTML, styles, images, fonts, archives and files with no extension`;
 }
 
 module.exports = { buildGraph, countUnread, unreadFiles, SOURCE_EXT };

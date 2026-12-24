@@ -140,7 +140,7 @@ test('an undo says it does not check types; no undo, no such line', () => {
 });
 const report2 = (d) => spawnSync(process.execPath, [BIN, '--task', 'fix app.ts'], { cwd: d, encoding: 'utf8' }).stdout;
 
-const COUNTED = 'That is every file it cannot parse, except docs \\(\\.mdx too\\), data, HTML, styles, images, fonts, archives and files with no extension';
+const COUNTED = 'That is every file it cannot parse, except docs, data, HTML, styles, images, fonts, archives and files with no extension';
 
 test('a Python repo: silent on an ordinary edit, not when an imported file is deleted or renamed', () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'doomdiff-py-')); cleanup.push(d);
@@ -168,11 +168,18 @@ test('a deploy script and migrations: silent on an ordinary run, named when an u
   assert.match(run('--task', 'fix app.ts'), /2 files doomdiff cannot parse \(1 \.sh, 1 \.sql\), so their imports were not checked, e\.g\. deploy\.sh/);
 });
 
+test('a deleted component that only an .mdx page uses is flagged', () => {
+  const { d } = repo({ 'src/Chart.tsx': 'export const Chart = 1;\n', 'docs/guide.mdx': "import { Chart } from '../src/Chart';\n\n<Chart />\n", 'docs/plain.md': 'x\n' });
+  fs.rmSync(path.join(d, 'src/Chart.tsx'));
+  const r = spawnSync(process.execPath, [BIN], { cwd: d, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  assert.match(r.stdout, /1 file doomdiff cannot parse \(\.mdx\), so their imports were not checked, e\.g\. docs\/guide\.mdx/);
+});
+
 test('what counts: any extension but the ones that are not code, and no language list', () => {
   const n = (...f) => (countUnread(f) || { n: 0 }).n;
-  for (const e of ['py', 'c', 'dart', 'vue', 'svelte', 'cob', 'made-up', 'R']) assert.strictEqual(n(`src/x.${e}`), 1, e);
+  for (const e of ['py', 'c', 'dart', 'vue', 'svelte', 'mdx', 'cob', 'made-up', 'R']) assert.strictEqual(n(`src/x.${e}`), 1, e);
   for (const f of ['a.ts', 'a.d.ts', 'b.jsx', 'c.mts', 'Makefile', 'bin/run', '.gitignore', 'x/.gitattributes', '.editorconfig', '.env.example', 'x/.env.example', 'node_modules/x/y.c',
-    ...'md mdx txt json jsonc yml yaml toml lock csv tsv xml html css scss sass less svg png jpg jpeg gif webp ico woff woff2 ttf otf pdf zip gz PNG'.split(' ').map((e) => `x.${e}`)]) assert.strictEqual(n(f), 0, f);
+    ...'md txt json jsonc yml yaml toml lock csv tsv xml html css scss sass less svg png jpg jpeg gif webp ico woff woff2 ttf otf pdf zip gz PNG'.split(' ').map((e) => `x.${e}`)]) assert.strictEqual(n(f), 0, f);
   assert.deepStrictEqual(countUnread(['z.go', 'b.go', 'c.go', 'a.py', 'd.py', 'e.rb', 'f.c', 'g.zig']), { n: 8, kinds: '3 .go, 2 .py, 1 .c and 2 more kinds', first: 'a.py' });
   assert.strictEqual(countUnread(['a.go', 'b.py', 'c.rb', 'd.c']).kinds, '1 .c, 1 .go, 1 .py and 1 more kind');
 });

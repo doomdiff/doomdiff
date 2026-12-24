@@ -391,7 +391,7 @@ so, except where a limit below says it doesn't.
   with the three commonest extensions and one example.
 - **Some files that can import others are not in that count.** It leaves out docs, data,
   HTML, styles, images, fonts, archives and files with no extension. Most of those import
-  nothing, but `.mdx`, HTML and stylesheets can, and doomdiff does not check them.
+  nothing, but HTML and stylesheets can, and doomdiff does not check them.
 - **Imports are found by pattern, not by parsing.** It reads `import`, `export … from`
   and `require` statements, after stripping comments, with regular expressions. This is
   true of every run, so the report does not repeat it.
