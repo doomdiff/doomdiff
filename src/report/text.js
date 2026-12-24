@@ -112,16 +112,27 @@ function renderText(report, { color = false, verbose = false } = {}) {
     c.yellow
   );
 
-  // Undo: never run by doomdiff. Safe commands first; the one that deletes
+  // Undo: never run by doomdiff. Recoverable commands first; the one that deletes
   // files sits apart under its own warning.
   if (report.undo) {
-    section('undo', report.undo.safe.map((cmd) => cmd.text), c.cyan);
+    const u = report.undo;
+    const rows = u.safe.map((cmd) => cmd.text);
+    if (u.recover) {
+      rows.push(c.dim(u.recover.from === 'stash'
+        ? `the stash holds the previous contents; if it fails, stop there. To get them back: ${u.recover.text}${u.recover.number ? '  (stash@{0} if you did not run the new-files stash below)' : ''}`
+        : `nothing in these files is uncommitted now, so the stash has nothing to save. To get them back: ${u.recover.text}`));
+    }
+    section('undo', rows, c.cyan);
     if (report.undo.destructive) {
       const n = report.undo.deletes;
-      section('undo new files', [
-        c.red(`deletes ${n} file${n === 1 ? '' : 's'} this session added. This cannot be undone.`),
-        report.undo.destructive.text,
-      ], c.red);
+      const these = `${n} file${n === 1 ? '' : 's'} this session added`;
+      const out = [];
+      if (u.saveNew) out.push(c.red(`deletes ${these}. Run the stash first, and stop if it fails: git clean on its own cannot be undone.`), u.saveNew.text);
+      else if (u.unsaved) out.push(c.red(`deletes ${these}. This cannot be undone${u.unsaved < n ? ` for ${u.unsaved} of them` : ''}.`));
+      else out.push(c.red(`deletes ${these}. ${n === 1 ? 'It is' : 'They are'} committed on this branch, so git keeps a copy.`));
+      out.push(u.destructive.text);
+      if (u.recoverNew) out.push(c.dim(`to get them back: ${u.recoverNew.text}`));
+      section('undo new files', out, c.red);
     }
     // Out-of-scope files left out of the undo, each with the reason.
     const kept = [];

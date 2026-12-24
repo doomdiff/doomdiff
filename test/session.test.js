@@ -247,3 +247,41 @@ test('the hook reads the answer: a wrong sum or citations, offline, and never st
   const log = fs.readFileSync(path.join(data, 'sessions', 't', 'events.jsonl'), 'utf8');
   assert.ok(!/enrolled|Smith|Jones|jobs ran|128 \+|2 \+ 2/.test(log), 'the answer is not stored'); // not a bare 128: a hash or a time can contain it
 });
+
+test('the hook says once a session that some files are in languages it does not read', () => {
+  const d = repo();
+  write(d, 'tools/gen.py', 'import os\n'); write(d, 'tools/build.sh', 'true\n');
+  const data = tmp('doomdiff-data-');
+  const fire = (event, sid, more = {}) => hook(data, { session_id: sid, cwd: d, hook_event_name: event, prompt_id: 'p', background_tasks: [], last_assistant_message: 'Done.', ...more });
+  const line = '2 files in this repository in a language doomdiff does not read (1 .py, 1 .sh), imports not checked';
+  fire('SessionStart', 'a');
+  const before = snapshotGitDir(d);
+  assert.strictEqual(fire('Stop', 'a'), '', 'a prompt that changed nothing: nothing was checked, nothing to say');
+  write(d, 'src/components/orders.tsx', 'export const Orders = () => 1;\n');
+  assert.deepStrictEqual(said(fire('Stop', 'a')), { systemMessage: `doomdiff: ${line}` }, 'the first prompt that changes files');
+  write(d, 'src/components/orders.tsx', 'export const Orders = () => 2;\n');
+  assert.strictEqual(fire('Stop', 'a'), '', 'then not again');
+  fs.rmSync(path.join(d, 'src/lib/parse.ts'));
+  assert.deepStrictEqual(said(fire('Stop', 'a')), { systemMessage: 'doomdiff: 1 import dangling' }, 'nor beside a finding');
+  assert.strictEqual(snapshotGitDir(d), before);
+
+  // A new session: once more, on the same line as everything else.
+  write(d, 'src/lib/parse.ts', 'export const parse = 1;\n');
+  fire('SessionStart', 'b');
+  fs.rmSync(path.join(d, 'src/lib/parse.ts'));
+  assert.deepStrictEqual(said(fire('Stop', 'b', { last_assistant_message: 'As Smith et al. (2020) show, 2 + 2 = 5.' })),
+    { systemMessage: `doomdiff: 1 import dangling · 1 arithmetic drift: 2 + 2 = 5, should be 4 · ${line} · 1 citation in that answer, not looked up. Run \`doomdiff text <file>\` to check it.` });
+});
+
+test('a language that arrives in mid-session is mentioned when it arrives', () => {
+  const d = repo();
+  const data = tmp('doomdiff-data-');
+  const fire = (event) => hook(data, { session_id: 'c', cwd: d, hook_event_name: event, prompt_id: 'p', background_tasks: [], last_assistant_message: 'Done.' });
+  fire('SessionStart');
+  write(d, 'src/x.ts', 'export {};\n');
+  assert.strictEqual(fire('Stop'), '', 'JavaScript and TypeScript only: silent');
+  write(d, 'native/x.c', 'int x;\n');
+  assert.match(said(fire('Stop')).systemMessage, /^doomdiff: 1 file in this repository in a language doomdiff does not read \(\.c\), imports not checked$/);
+  write(d, 'native/x.c', 'int y;\n');
+  assert.strictEqual(fire('Stop'), '');
+});

@@ -8,6 +8,10 @@ changed on the side, and the exact git commands that put the out-of-scope files 
 There are no model calls in it, now or later. It never writes to the repository it
 inspects, and it never runs the undo commands it prints.
 
+A second command, `doomdiff text`, checks AI-written documents: it recomputes the
+figures and looks up the citations. It is described
+[below](#checking-a-document-doomdiff-text).
+
 ```
 doomdiff        3 imports dangling · 6 of 8 files outside scope · 6 quiet additions
 
@@ -33,15 +37,20 @@ added/changed   dependency added    zod ^3.23.8  (dependencies)  [silent depende
                 lockfile version    react 18.2.0 → 18.3.1  (not changed in package.json)  [silent dependency]
                 CI workflow         .github/workflows/ci.yml  modified  +1 −0  [quiet config change]
 
-undo            git restore --source=2e1377ebdcd9 --staged --worktree -- .github/workflows/ci.yml package-lock.json package.json src/d.ts src/util/index.ts
+undo            git stash push -m "doomdiff undo 2026-12-24 16:12:47" -- .github/workflows/ci.yml package-lock.json package.json src/d.ts
+                git restore --source=2e1377ebdcd9 --staged --worktree -- .github/workflows/ci.yml package-lock.json package.json src/d.ts src/util/index.ts
                 git rm --cached -q -- src/helpers/index.ts
+                the stash holds the previous contents; if it fails, stop there. To get them back: git restore --source='stash@{1}' -- .github/workflows/ci.yml package-lock.json package.json src/d.ts  (stash@{0} if you did not run the new-files stash below)
 
-undo new files  deletes 2 files this session added. This cannot be undone.
+undo new files  deletes 2 files this session added. Run the stash first, and stop if it fails: git clean on its own cannot be undone.
+                git stash push -u -m "doomdiff undo new files 2026-12-24 16:12:47" -- src/helpers/index.ts src/new.ts
                 git clean -f -- src/helpers/index.ts src/new.ts
+                to get them back: git restore --source='stash@{0}^3' -- src/helpers/index.ts src/new.ts
 
 changes         8 files  +12 −6   (--verbose to list)
 
 not checked     1 dynamic import could not be resolved (computed import()/require()), e.g. src/loader.ts:1
+                the undo keeps imports working but does not check types: run the type checker and the tests after it
                 .env is gitignored, no baseline to compare
 ```
 
@@ -51,10 +60,11 @@ That is the test repository in `test/fixture.js`, run with
 ## Install
 
 It makes no model calls and never writes to the repository it inspects.
-It prints nothing when a change is clean.
+It prints nothing when a change is clean. (`doomdiff text` is different: it always
+prints a report, because it can never check everything in a document.)
 
-It needs Node 20 or later and git 2.31 or later. It has no dependencies and no
-build step.
+It needs Node 20 or later and git 2.31 or later. It has only been tested on Node 24.
+It has no dependencies and no build step.
 
 **In a project.** Add it as a dev dependency, so everyone on the project and CI
 run the same version:
@@ -226,13 +236,23 @@ sensitive paths:
 - agent config: `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.cursor/`
 
 **undo** (needs `--task`). Commands that revert only the out-of-scope files. They
-are printed, never run. They are split by what they can destroy:
+are printed, never run. Run them in the order they are printed, and stop if a stash
+fails, because the command after it could then lose what the stash did not save:
 
-- **`undo`:** `git restore --source=<merge-base>` for files that existed there,
-  then `git rm --cached` for new files git tracks. Both are reversible, and the
-  files stay on disk.
-- **`undo new files`:** `git clean -f` for files the session created, under its own
-  warning. This deletes them, and there is no undo.
+- **`undo`:** first a `git stash push` of the files, so uncommitted edits are saved.
+  Then `git restore --source=<merge-base>` for files that existed there, and
+  `git rm --cached` for new files git tracks. `git restore` on its own would
+  overwrite uncommitted edits for good.
+- **`undo new files`:** `git stash push -u` to save the new files, then `git clean -f`
+  to delete them, under its own warning. Without the stash, `git clean` deletes them
+  for good. New files that are committed on your branch are not in this stash, because
+  git already has a copy.
+- **To get the contents back,** each part prints a `git restore --source='stash@{…}'`
+  line. It is not `git stash pop`, which can leave conflict markers in a file that also
+  has commits on your branch.
+- **When a stash cannot save a file,** the file is left out of the undo, and "not
+  checked" says why. If new files cannot be stashed, the warning says that deleting
+  them cannot be undone.
 
 Paths that look like globs (Next.js `app/[id]/page.tsx`) switch the commands to
 `git --literal-pathspecs`, so they cannot also hit `app/i/page.tsx`.
@@ -265,14 +285,22 @@ are no findings it shows how many things were not checked.
 something else is being reported. `--verbose` lists them.
 
 **not checked.** What this particular run could not see, for example a gitignored
-`.env` or a computed `import()`. It appears whenever it applies, and only then.
+`.env` or a computed `import()`. It appears whenever it applies, and only then. Source files in other languages apply
+on every run.
 
 ## Quiet by default
 
+This is about the code checks. `doomdiff text` always prints a report.
+
 If nothing is outside scope, nothing dangles, nothing was added quietly and nothing
-was skipped, doomdiff prints nothing and exits 0. Silence means it looked at
-everything and found it clean. If there are no findings but something could not be
-checked, it prints only the not-checked lines and still exits 0.
+was skipped, doomdiff prints nothing and exits 0. Silence means it found nothing and
+knows of nothing it could not check. If there are no findings but something could not
+be checked, it prints the headline, the changes line and the not-checked lines
+(sometimes commit groups too), and still exits 0.
+
+A repository with source files in a language doomdiff knows it cannot read is therefore
+never silent: every run counts them and names one. It recognises those languages from a
+fixed list (see Limits), so one outside the list can still go unmentioned.
 
 | exit | meaning |
 |---|---|
@@ -356,18 +384,21 @@ Expect it to be faster on Linux, on macOS, or without on-access antivirus. Run
 ## Limits
 
 These are what doomdiff does not see. When one applies to a run, the report says
-so under "not checked".
+so, except where a limit below says it doesn't.
 
 - **JavaScript and TypeScript only, in git.** Imports are only looked for in
-  `.ts .tsx .js .jsx .mjs .cjs .mts .cts` files. There is no support for Python, Go
-  or other languages.
+  `.ts .tsx .js .jsx .mjs .cjs .mts .cts` files. If the repository has files in another
+  language on this list, every run says how many and names one:
+  `.vue .svelte .astro .mdx .py .go .rb .java .rs .php .cs .swift .kt .kts .c .h .cpp
+  .hpp .cc .m .mm .dart .scala .ex .exs .erl .lua .pl .r .sh .sql .groovy .clj .hs .ml
+  .zig .nim`. The list is not exhaustive. A repository whose only other language is
+  outside it gets no such line.
 - **Imports are found by pattern, not by parsing.** It reads `import`, `export … from`
-  and `require` statements, after stripping comments, with regular expressions.
+  and `require` statements, after stripping comments, with regular expressions. This is
+  true of every run, so the report does not repeat it.
 - **Dynamic imports with computed paths are not followed.** For example
   `` import(`./pages/${name}`) ``, `require(name)` and other template-literal paths.
   When a file was removed, the run counts them and points at one.
-- **Imports inside `.vue`, `.svelte`, `.astro` and `.mdx` files are not scanned.**
-  The run counts these files when a deletion makes it matter.
 - **A gitignored `.env` cannot be checked.** Git has no earlier version to compare
   against. Tracked env files such as `.env.example` are checked.
 - **yarn.lock, pnpm-lock.yaml and bun lockfiles are not parsed.** A change to one is
@@ -377,7 +408,7 @@ so under "not checked".
   matter, are reported as not checked.
 - **The undo checks imports, not types.** A file restored to its merge-base version
   may call something an in-scope file has since changed. doomdiff does not run the
-  type checker or the tests. Run them after an undo.
+  type checker or the tests. Run them after an undo. Every report with an undo says so.
 - **`doomdiff text` reads patterns, not meaning.** It does not read sums with
   brackets, powers or fractions, numbers written as words, or anything inside code. It
   says so when it meets one, except for numbers in words. A name and a year alone are
@@ -415,18 +446,27 @@ prompt 3        19:28  "fix the flicker when the plan loads"
 ```
 
 **When a prompt ends.** If the prompt that just ended left a dangling import or
-a quiet addition, one line appears under Claude's answer. Claude Code prefixes it:
+a quiet addition, or Claude's answer has a wrong calculation, one line appears under
+the answer. Claude Code prefixes it:
 
 ```
 Stop says: doomdiff: 2 imports dangling · 1 quiet addition
 ```
 
-It is the headline only: counts and nouns, one line. A clean prompt shows
-nothing. When a background agent was running, the line names it
+For code it is the headline only: counts and nouns, one line. A clean prompt shows
+nothing, apart from two things it mentions once per session: citations (below), and
+files in languages doomdiff does not read, at the first prompt that changes files:
+
+```
+Stop says: doomdiff: 12 files in this repository in a language doomdiff does not read (.py), imports not checked
+```
+
+When a background agent was running, the line names it
 (`· 1 background agent running (a91c04e7)`), because those changes may be its
 work. The full breakdown is in `doomdiff session`.
 
-**It also reads Claude's answer.** A wrong calculation is always reported:
+**It also reads Claude's answer.** A wrong calculation is always reported, and the line
+quotes the first one:
 
 ```
 Stop says: doomdiff: 1 arithmetic drift: 128 + 94 = 232, should be 222 · 3 citations not looked up
@@ -442,7 +482,23 @@ Stop says: doomdiff: 3 citations in that answer, not looked up. Run `doomdiff te
 This check is offline: the hook never uses the network, and the answer is never
 stored. To look the citations up, save the text and run `doomdiff text` on it.
 
-To use it, start Claude Code with the plugin loaded (see Install):
+**The session report.** Run it in the repository the session worked in:
+
+```
+doomdiff session [--list] [--session <id>] [--data <dir>] [--json] [--verbose]
+```
+
+| option | meaning |
+|---|---|
+| `--list` | List the sessions recorded for this repository. |
+| `--session <id>` | Show one session, by the start of its id. Default: the latest. |
+| `--data <dir>` | The plugin's data folder, if it isn't found automatically. |
+| `--json` | Machine-readable report. |
+| `--verbose`, `-v` | List every changed file. |
+
+It exits 0 if nothing was found, 1 with findings, and 2 if nothing was recorded.
+
+To use the plugin, start Claude Code with it loaded (see Install):
 
 ```
 claude --plugin-dir ./node_modules/doomdiff
@@ -486,8 +542,9 @@ on-access antivirus scanning. The log records, per prompt, whether files changed
 and what the hook cost, so real sessions will show how often the fast path
 applies.
 
-Reading Claude's answer runs while git is already working. Measured as 15 alternating
-pairs against the version without it, it added nothing measurable for a plain answer,
+Reading Claude's answer runs while git is already working. This was measured
+separately, on a clone of this repository, not the app in the table above, so don't add
+the two together exactly. Over 15 alternating pairs against the version without it, it added nothing measurable for a plain answer,
 11 ms for a short answer with sums, and 116 ms for a 4.7 KB report with citations.
 
 **What it stores, and where.** Everything goes in the plugin's data folder
@@ -498,6 +555,14 @@ repository:
 - the first 500 characters of each prompt, with a note when it was cut (people
   paste keys and whole files into prompts)
 - a scratch index and the blobs of changed files
+- how many wrong figures and citations each answer had, but not the answer
+- empty marker files recording what has already been mentioned in the session
+
+**`doomdiff text` stores its lookups there too,** in `citations.json` in the latest
+session's folder, if the plugin recorded a session in the last 24 hours. That puts the
+titles, identifiers and web addresses your document cites on disk, with what the
+registries answered, so nothing is fetched twice. The document itself is not stored.
+With `--offline`, or with no recent session, nothing is stored.
 
 Sessions not written to for 14 days are removed when a session starts.
 
@@ -514,13 +579,10 @@ prompt; this one shows nothing. `doomdiff session` then says "no snapshots were
 taken: node was not available" and exits 2. It never shows an empty report that
 looks clean.
 
-**Planned:** `precise: true`, a snapshot when each prompt starts as well, for
-exact per-prompt attribution with nothing from the gap before it. It adds about
-300 ms to every prompt, which is why it is off by default.
-
 ## Planned, not promised
 
-These need the Claude Code plugin, which does not exist yet:
+These three are planned additions to the Claude Code plugin described above. None is
+built yet:
 
 - **Every message counts toward scope, not just the first prompt.** Files you name
   later (an `@src/...` mention, a pasted stack trace, "no, the one in onboarding")
@@ -529,6 +591,9 @@ These need the Claude Code plugin, which does not exist yet:
   the commit groups and asked which ones you meant. What you pick becomes the
   scope, so "outside scope" is a fact again. doomdiff would only suggest; your
   choice decides.
+- **A precise mode.** A setting, `precise: true`, would also take a snapshot when each
+  prompt starts, so a prompt's changes include nothing from the gap before it. It would
+  add about 300 ms to every prompt, so it would be off by default.
 
 ## Development
 

@@ -24,9 +24,13 @@ function renderJson(report, { hasFindings, task = null, timing = null }) {
       ? {
           neverRun: true,
           safe: report.undo.safe,
+          recover: report.undo.recover,
+          saveNew: report.undo.saveNew,
+          recoverNew: report.undo.recoverNew,
+          heldBack: report.undo.heldBack,
           kept: report.undo.kept,
           destructive: report.undo.destructive
-            ? { ...report.undo.destructive, deletes: report.undo.deletes, warning: 'deletes files this session added; cannot be undone' }
+            ? { ...report.undo.destructive, deletes: report.undo.deletes, warning: report.undo.saveNew ? 'deletes files this session added; run saveNew first, or it cannot be undone' : report.undo.unsaved ? 'deletes files this session added; cannot be undone' : 'deletes files this session added; they are committed on this branch' }
             : null,
         }
       : null,

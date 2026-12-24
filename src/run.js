@@ -3,13 +3,13 @@
 
 const fs = require('fs');
 const path = require('path');
-const { inspect, changeset, readAtCommit } = require('./git');
+const { git, inspect, changeset, readAtCommit } = require('./git');
 const { Resolver } = require('./resolve');
-const { buildGraph } = require('./graph');
+const { buildGraph, unreadLanguages } = require('./graph');
 const { removedFiles, stillImported, filesWorthReading, unresolvedMentioningRemoved } = require('./checks/stillImported');
 const { quietAdditions, BASE_FILES } = require('./checks/quietAdditions');
 const { outsideScope } = require('./checks/outsideScope');
-const { undoPlan } = require('./checks/undo');
+const { undoPlan, parseStatus } = require('./checks/undo');
 const { commitGroups } = require('./checks/groups');
 
 function timer() {
@@ -99,10 +99,6 @@ async function analyse({ cwd, since, task = null }) {
           (unresolved.length > 3 ? ', …' : '')
       );
     }
-    if (graph.otherImporters.length) {
-      const exts = [...new Set(graph.otherImporters.map((f) => path.extname(f)))].join(' ');
-      notChecked.push(`${plural(graph.otherImporters.length, 'file')} (${exts}) not scanned for imports`);
-    }
     if (graph.skippedLarge.length) notChecked.push(`${plural(graph.skippedLarge.length, 'file')} over 1 MB not scanned for imports`);
     T.mark('still imported');
   }
@@ -118,7 +114,13 @@ async function analyse({ cwd, since, task = null }) {
     if (scope.outside.length) {
       // Files an in-scope file imports never go into an undo command.
       const undoable = scope.outside.filter((c) => !scope.kept.has(c.path));
-      undo = undoPlan({ base: refs.base, outside: undoable, tracked: new Set(files.tracked) });
+      // What is uncommitted decides what a stash has to save. Read-only: optional
+      // locks are off, so status does not refresh the index.
+      const st = await git(repo.root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=no', '--ignore-submodules=all']);
+      undo = undoPlan({
+        base: refs.base, outside: undoable, tracked: new Set(files.tracked), status: parseStatus(st.out),
+        onDisk: (p) => { try { fs.lstatSync(path.join(repo.root, p)); return true; } catch { return false; } },
+      });
       undo.kept = [...scope.kept].map(([file, importers]) => ({ file, importers }));
       notChecked.push(...undo.notes);
     }
@@ -149,6 +151,11 @@ async function analyse({ cwd, since, task = null }) {
     ignoredEnv = fs.readdirSync(repo.root).filter((n) => /^\.env(\..*)?$/.test(n) && !tracked.has(n) && fs.statSync(path.join(repo.root, n)).isFile());
   } catch { /* unreadable root: nothing to say */ }
   if (ignoredEnv.length) notChecked.push(`${ignoredEnv.join(', ')} ${ignoredEnv.length === 1 ? 'is' : 'are'} gitignored, no baseline to compare`);
+
+  // Said on every run, findings or not: silence means everything was looked at.
+  // Added after the commit groups, which only appear when there is more than this to say.
+  const unread = unreadLanguages(existing);
+  if (unread) notChecked.push(unread);
 
   for (const c of changes) if (c.submodule) notChecked.push(`submodule ${c.path} ${c.status}, its contents are not inspected`);
 

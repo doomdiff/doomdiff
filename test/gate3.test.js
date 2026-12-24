@@ -18,6 +18,7 @@ test.after(() => cleanup.forEach((d) => fs.rmSync(d, { recursive: true, force: t
 // Run printed undo commands ourselves, on a throwaway repo. doomdiff never does.
 function runUndo(dir, undo, { safe = true, destructive }) {
   if (safe) for (const c of undo.safe) execFileSync(c.argv[0], c.argv.slice(1), { cwd: dir, stdio: 'pipe' });
+  if (destructive && undo.saveNew) execFileSync(undo.saveNew.argv[0], undo.saveNew.argv.slice(1), { cwd: dir, stdio: 'pipe' });
   if (destructive && undo.destructive) execFileSync(undo.destructive.argv[0], undo.destructive.argv.slice(1), { cwd: dir, stdio: 'pipe' });
 }
 const remaining = async (dir) => (await analyse({ cwd: dir, since: 'main' })).report.changes.map((c) => `${c.status} ${c.path}`).sort();
@@ -50,8 +51,8 @@ test('undo is split, never run, and reverts only out-of-scope files', async () =
   const r = run(dir, ['--task', 'fix the crash in app.ts']);
   assert.strictEqual(r.status, 1, r.stderr);
   assert.strictEqual(snapshotGitDir(dir), before, 'doomdiff must not run the undo commands');
-  assert.match(r.stdout, /^undo {12}git restore --source=[0-9a-f]{12} --staged --worktree -- .*src\/util\/index\.ts$/m);
-  assert.match(r.stdout, /^undo new files  deletes 2 files this session added\. This cannot be undone\.\n {16}git clean -f -- src\/helpers\/index\.ts src\/new\.ts$/m);
+  assert.match(r.stdout, /^undo {12}git stash push -m "doomdiff undo [\d :-]{19}" -- \S.*\n {16}git restore --source=[0-9a-f]{12} --staged --worktree -- .*src\/util\/index\.ts\n {16}git rm --cached -q -- src\/helpers\/index\.ts\n {16}the stash holds the previous contents; if it fails, stop there\. To get them back: git restore --source='stash@\{1\}' -- /m);
+  assert.match(r.stdout, /^undo new files  deletes 2 files this session added\. Run the stash first, and stop if it fails: git clean on its own cannot be undone\.\n {16}git stash push -u -m "doomdiff undo new files [\d :-]{19}" -- src\/helpers\/index\.ts src\/new\.ts\n {16}git clean -f -- src\/helpers\/index\.ts src\/new\.ts$/m);
   assert.ok(r.stdout.indexOf('\nundo ') < r.stdout.indexOf('\nundo new files'), 'safe commands come first');
   assert.ok(!/^undo {12}.*git clean/m.test(r.stdout), 'git clean never appears under the safe undo label');
 
@@ -82,7 +83,7 @@ test('named, by-import, test files; glob-like paths use literal pathspecs', asyn
   const { report } = await analyse({ cwd: d, since: 'main', task: 'make the Button bigger' });
   assert.deepStrictEqual(report.outsideScope.inScope, { named: 1, byImport: 2, tests: 0 });
   assert.deepStrictEqual(report.outsideScope.outside.map((c) => c.path).sort(), ['app/[id]/page.tsx', 'src/other.ts']);
-  assert.deepStrictEqual(report.undo.safe[0].argv.slice(0, 3), ['git', '--literal-pathspecs', 'restore']);
+  assert.deepStrictEqual(report.undo.safe.map((c) => c.argv.slice(0, 3)), [['git', '--literal-pathspecs', 'stash'], ['git', '--literal-pathspecs', 'restore']]);
   assert.strictEqual(report.undo.destructive, null);
   runUndo(d, report.undo, { destructive: true });
   assert.deepStrictEqual(await remaining(d), ['modified app/i/page.tsx', 'modified src/ui/Button.test.tsx', 'modified src/ui/Button.tsx'],

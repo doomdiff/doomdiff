@@ -8,7 +8,9 @@
 // nothing. If Claude's answer itself has a wrong calculation, the same line says
 // so: "1 arithmetic drift: 128 + 94 = 232, should be 222". Citations are mentioned
 // beside something wrong, and on their own only once a session. That check is
-// offline; the hook never uses the network. (stdout from UserPromptSubmit or SessionStart would go to Claude's
+// offline; the hook never uses the network. Files in languages doomdiff cannot read
+// are mentioned once a session too, at the first prompt that changes files.
+// (stdout from UserPromptSubmit or SessionStart would go to Claude's
 // context, so those never print.) Every failure is written to the session log
 // so `doomdiff session` can say what was not recorded.
 //
@@ -69,10 +71,12 @@ async function main() {
   if (event === 'Stop') try { said = require('../text/report').inlineText(payload.last_assistant_message); } catch { /* best effort */ }
   if (event === 'Stop') extra.text = { ms: Math.round(performance.now() - textAt), findings: said ? said.findings : 0, citations: said ? said.citations : 0 };
   const toldFile = path.join(dir, 'citations-told'); // once per session
-  const speak = (code) => {
-    if (!code && !said) return null;
-    const out = require('../text/report').inlineLine({ code, said, told: fs.existsSync(toldFile) });
+  const unreadTold = path.join(dir, 'languages-told'); // once per session too
+  const speak = (code, unread = null) => {
+    if (!code && !said && !unread) return null;
+    const out = require('../text/report').inlineLine({ code, said, told: fs.existsSync(toldFile), unread });
     if (!out) return null;
+    if (unread) try { fs.writeFileSync(unreadTold, ''); } catch { /* it would only be said again */ }
     if (out.teach) try { fs.writeFileSync(toldFile, ''); } catch { /* it would only be said again */ }
     // Wait for the write: process.exit right after could cut it off on a pipe.
     return new Promise((done) => process.stdout.write(JSON.stringify({ systemMessage: out.line }), done));
@@ -111,21 +115,35 @@ async function main() {
 
   // The prompt that just ended: what changed since the previous snapshot.
   let codeLine = null;
+  let unread = null;
   try {
     const { segmentChecks, danglingNow, promptLine } = require('../session');
     const { removedFiles } = require('../checks/stillImported');
+    const { countUnread } = require('../graph');
+    const { git } = require('../git');
     const env = store.readEnv(repo, [s]);
+    // The whole snapshot is listed once a session; after that, only new changes can
+    // bring in a language that was not there.
+    const noneSeen = path.join(s, 'languages-none');
+    const listing = !fs.existsSync(unreadTold) && !fs.existsSync(noneSeen)
+      ? git(repo.root, ['ls-tree', '-r', '-z', '--name-only', tree], { env }).then((r) => r.out.split('\0'), () => null)
+      : null;
     const seg = await segmentChecks(repo, env, prev.tree, tree);
+    if (!fs.existsSync(unreadTold)) {
+      const listed = await listing;
+      unread = countUnread(listed || seg.changes.filter((c) => c.status !== 'deleted').map((c) => c.path));
+      if (listed && !unread) fs.writeFileSync(noneSeen, '');
+    }
     const removed = removedFiles(seg.changes);
     const { still } = removed.size ? await danglingNow(repo, removed) : { still: [] };
     const background = [...(prev.background_tasks || []), ...extra.background_tasks].filter((b, i, a) => a.findIndex((x) => x.id === b.id) === i);
     const line = promptLine({ still, quiet: seg.quiet, background });
     // What the whole hook cost inside node, checks included (the git launcher
     // before node starts is not measurable from here).
-    fs.appendFileSync(path.join(dir, 'events.jsonl'), JSON.stringify({ v: 1, t: Date.now(), event: 'StopChecked', session_id: payload.session_id, prompt_id: payload.prompt_id || null, said: !!(line || (said && said.wrong)), node_ms: sinceStart() }) + '\n');
+    fs.appendFileSync(path.join(dir, 'events.jsonl'), JSON.stringify({ v: 1, t: Date.now(), event: 'StopChecked', session_id: payload.session_id, prompt_id: payload.prompt_id || null, said: !!(line || unread || (said && said.wrong)), node_ms: sinceStart() }) + '\n');
     if (line) codeLine = line.replace(/^doomdiff: /, '');
   } catch { /* the snapshot is recorded; the inline line is best effort */ }
-  await speak(codeLine);
+  await speak(codeLine, unread);
 }
 
 // The last good snapshot of this repo in this session's log.

@@ -132,12 +132,14 @@ function inlineText(message) {
 // The hook's whole line, or null for silence. Something wrong is always said.
 // Citations alone are said once a session, with how to check them; after that only
 // beside something wrong, so the line never becomes one people stop reading.
-function inlineLine({ code = null, said = null, told = false }) {
+// `unread` (from countUnread) is likewise passed only once a session.
+function inlineLine({ code = null, said = null, told = false, unread = null }) {
   const parts = [code, said && said.wrong].filter(Boolean);
+  if (unread) parts.push(`${pl(unread.n, 'file')} in this repository in a language doomdiff does not read (${unread.kinds}), imports not checked`);
   const n = said ? said.citations : 0;
   const teach = n > 0 && !told;
   if (teach) parts.push(`${pl(n, 'citation')} in that answer, not looked up. Run \`doomdiff text <file>\` to check ${n === 1 ? 'it' : 'them'}.`);
-  else if (n && parts.length) parts.push(`${pl(n, 'citation')} not looked up`);
+  else if (n && (code || said.wrong)) parts.push(`${pl(n, 'citation')} not looked up`);
   return parts.length ? { line: `doomdiff: ${parts.join(' · ')}`, teach } : null;
 }
 

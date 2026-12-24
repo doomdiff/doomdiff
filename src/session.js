@@ -18,7 +18,7 @@ const { git, parseDiff, readAtCommit, grepImportLines } = require('./git');
 const { UserError } = require('./errors');
 const store = require('./plugin/store');
 const { Resolver } = require('./resolve');
-const { buildGraph } = require('./graph');
+const { buildGraph, unreadLanguages } = require('./graph');
 const { removedFiles, stillImported, filesWorthReading } = require('./checks/stillImported');
 const { quietAdditions, BASE_FILES } = require('./checks/quietAdditions');
 
@@ -226,6 +226,8 @@ async function sessionReport({ cwd, data = null, sessionId = null, list = false 
     }
     for (const p of prompts) if (p.snapshotError) notChecked.push(`no snapshot at the end of prompt ${p.n} (${p.snapshotError}); its changes are counted with the next one`);
     notChecked.push('gitignored files (such as .env) are not snapshotted');
+    const unread = unreadLanguages(await currentFiles(repo.root));
+    if (unread) notChecked.push(unread);
 
     return {
       ...base, session: { id: s.id, first: s.first, last: s.last }, prompts, segments: segments.map(clean), notChecked,

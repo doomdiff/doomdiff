@@ -35,8 +35,9 @@ what it reports, in this order
                   files, tsconfig, CI, migrations, build/deploy/lint config,
                   .npmrc, .gitignore, and agent config (CLAUDE.md, .claude/)
   undo            commands that revert only the out-of-scope files. Printed,
-                  never run. The git clean that deletes new files is shown
-                  separately under its own warning.
+                  never run. A git stash comes first, so uncommitted edits can
+                  be brought back. The git clean that deletes new files is
+                  shown separately under its own warning.
   not checked     what this run could not see. Listed every time it applies.
 
   If nothing is found and nothing was skipped, it prints nothing and exits 0.
