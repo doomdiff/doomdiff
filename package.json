@@ -1,7 +1,7 @@
 {
   "name": "doomdiff",
   "version": "0.1.0",
-  "description": "What an AI coding session actually changed, from git and the file system: dangling imports, files outside the task, quiet dependency and config changes. No model calls; never writes to your repository.",
+  "description": "Reports what an AI coding session actually changed, and checks the figures and citations in AI-written text.",
   "keywords": [
     "git",
     "diff",
