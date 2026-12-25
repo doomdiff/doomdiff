@@ -3,13 +3,16 @@
   "version": "0.1.0",
   "description": "Reports what an AI coding session actually changed, and checks the figures and citations in AI-written text.",
   "keywords": [
+    "claude-code",
+    "ai",
+    "cli",
     "git",
     "diff",
-    "ai",
-    "claude-code",
     "code-review",
-    "cli",
-    "imports"
+    "citations",
+    "fact-checking",
+    "hallucination",
+    "static-analysis"
   ],
   "license": "MIT",
   "repository": {
