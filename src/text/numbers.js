@@ -179,6 +179,25 @@ function equation(e) {
   return wrong('arithmetic drift', correct, null);
 }
 
+// "3 calls, 4, and 2, for a total of 10", said in words. Wrong only if nothing else
+// could explain the total: not the product, not some of the figures (a subtotal, or
+// one figure that contains the others), and not figures from earlier in the paragraph.
+function statedTotal(e) {
+  const r = equation({ quote: '', operands: e.operands, ops: e.operands.slice(1).map(() => '+'), result: e.result, approx: false });
+  if (!r.label) return r;
+  const T = read(e.result).v;
+  const V = e.operands.map((q) => read(q).v);
+  if (cmp(V.reduce(times), T) === 0) return { not: 'the total is the product of the figures, not their sum' };
+  const pool = [...V, ...e.earlier.map(dec)];
+  if (pool.length > 14) return { not: 'states a total after too many figures to be sure which belong to it' };
+  for (let set = 1; set < 1 << pool.length; set++) {
+    let sum = ZERO;
+    for (let i = 0; i < pool.length; i++) if (set & (1 << i)) sum = plus(sum, pool[i]);
+    if (cmp(sum, T) === 0) return { not: 'the total matches only some of the figures, or some from an earlier sentence' };
+  }
+  return r;
+}
+
 // --- percentages ------------------------------------------------------------
 
 const pctText = (x) => show(x, { suffix: '%', max: 1 });
@@ -346,34 +365,73 @@ function isbn(e) {
   return { label: 'invalid ISBN', stated: `check digit ${d[d.length - 1]}`, correct: `check digit ${check} for ${d.slice(0, -1)}`, why: 'at least one digit is wrong' };
 }
 
+// --- the bare numbers of a finding --------------------------------------------
+// What the Claude Code hook may write to its log: the operands, the stated figure
+// and the correct one. Never wording. A unit is kept only if it is one doomdiff
+// knows ("km"), and any other word is dropped, so nothing from the text gets through.
+
+const OWN_WORDS = new Set('about increase decrease percentage points or a no single answer check digit for thousand million billion trillion bn k m b'.split(' '));
+const bare = (s) => String(s).replace(/[\p{L}][\p{L}\p{N}_'’²³µ°/-]*/gu, (w) => (OWN_WORDS.has(w.toLowerCase()) || UNITS.has(w.toLowerCase()) ? w : '')).replace(/\s+/g, ' ').trim();
+
+function figuresOf(i, r) {
+  const num = (q) => bare(q.raw + (q.unit && !q.raw.endsWith(q.unit) ? ` ${q.unit}` : ''));
+  const out = (how, operands, stated, ops) => ({ how, operands, ...(ops ? { ops } : {}), stated: bare(stated), correct: r.label === 'invalid ISBN' && !/^check/.test(r.correct) ? 'not a valid ISBN' : bare(r.correct) });
+  switch (i.kind) {
+    case 'equation': return out('sum', i.operands.map(num), num(i.result), i.ops);
+    case 'statedTotal': return out('sum', i.operands.map(num), num(i.result), i.operands.slice(1).map(() => '+'));
+    case 'percentOf': return out('of', [`${i.percent}%`, num(i.of)], num(i.result));
+    case 'share': return out('of', [num(i.part), num(i.of)], `${i.percent}%`);
+    case 'change': return out('change', [num(i.from), num(i.to)], r.stated);
+    case 'priced': return out('sum', [bare(`${i.qty.raw} ${i.unit || ''}`), num(i.price)], num(i.result), ['*']);
+    case 'isbn': return out('isbn', [i.isbn], /^check/.test(r.stated) ? r.stated : '');
+    default: { // a table column
+      const v = i.column.values.slice(0, 12).map(num);
+      return { ...out(i.sum === 'total' ? 'sum' : i.sum, v, num(i.column.total), i.sum === 'total' ? v.slice(1).map(() => '+') : null), ...(i.column.values.length > 12 ? { more: i.column.values.length - 12 } : {}) };
+    }
+  }
+}
+
+// The same thing on screen: "3 + 4 + 2 = 10, should be 9".
+function showFigures(f) {
+  const sign = { '+': '+', '-': '−', '*': '×', '/': '÷' };
+  const more = f.more ? ` and ${f.more} more` : '';
+  const left = f.how === 'sum' ? f.operands.map((o, k) => (k ? `${sign[(f.ops || [])[k - 1]] || '+'} ${o}` : o)).join(' ') + more
+    : f.how === 'of' ? f.operands.join(' of ')
+      : f.how === 'change' ? f.operands.join(' → ')
+        : f.how === 'isbn' ? f.operands[0] : `${f.how} of ${f.operands.join(', ')}${more}`;
+  const said = f.how === 'change' || f.how === 'isbn' ? (f.stated ? `, ${f.stated}` : '') : ` = ${f.stated}`;
+  return `${left}${said}, should be ${f.correct}`;
+}
+
 // --- all of it --------------------------------------------------------------
 
-const CHECKS = { equation, percentOf, share, change, isbn, priced };
+const CHECKS = { equation, statedTotal, percentOf, share, change, isbn, priced };
 
 /**
  * @param extracted what extract() returned
+ * @param options.figures also give each finding's bare numbers (see figuresOf)
  * @returns {{ findings: {label, line, quote, stated, correct, why}[], checked: {line, quote}[], notChecked: {reason, line, quote}[] }}
  */
-function checkNumbers(extracted) {
+function checkNumbers(extracted, { figures = false } = {}) {
   const findings = []; const checked = []; const notChecked = [];
-  const file = (r, line, quote) => {
+  const file = (r, line, quote, item) => {
     const at = { line, quote: quote.replace(/\s+/g, ' ').trim() };
     if (r.ok) checked.push(at);
     else if (r.not) notChecked.push({ reason: r.not, ...at });
-    else findings.push({ label: r.label, ...at, stated: r.stated, correct: r.correct, why: r.why });
+    else findings.push({ label: r.label, ...at, stated: r.stated, correct: r.correct, why: r.why, ...(figures ? { figures: figuresOf(item, r) } : {}) });
   };
   for (const i of extracted.items) {
     if (i.kind === 'table') {
       for (const c of i.columns) {
-        if (i.sum === 'total') file(column(i, c), c.total.line, `${c.name}: ${c.values.map((v) => v.raw).join(' + ')}, total ${c.total.raw}`);
-        else file(average(i, c), c.total.line, `${c.name}: ${c.values.map((v) => v.raw).join(', ')}, ${i.sum} ${c.total.raw}`);
+        if (i.sum === 'total') file(column(i, c), c.total.line, `${c.name}: ${c.values.map((v) => v.raw).join(' + ')}, total ${c.total.raw}`, { ...i, column: c });
+        else file(average(i, c), c.total.line, `${c.name}: ${c.values.map((v) => v.raw).join(', ')}, ${i.sum} ${c.total.raw}`, { ...i, column: c });
       }
     }
-    else if (CHECKS[i.kind]) file(CHECKS[i.kind](i), i.line, i.quote);
+    else if (CHECKS[i.kind]) file(CHECKS[i.kind](i), i.line, i.quote, i);
   }
   for (const f of extracted.figures) notChecked.push({ reason: 'figure with no calculation stated', line: f.line, quote: f.quote });
   notChecked.sort((a, b) => a.line - b.line);
   return { findings, checked, notChecked };
 }
 
-module.exports = { checkNumbers };
+module.exports = { checkNumbers, showFigures };

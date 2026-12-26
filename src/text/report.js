@@ -7,7 +7,7 @@
 //   CLEAN        one line: how much did check out
 
 const { extract } = require('./extract');
-const { checkNumbers } = require('./numbers');
+const { checkNumbers, showFigures } = require('./numbers');
 const { checkCitations } = require('./citations');
 const { palette, LABEL_W } = require('../report/text');
 const { version } = require('../../package.json');
@@ -115,18 +115,29 @@ const MAX_INLINE = 200000; // characters; an answer longer than this is cut
 function inlineText(message) {
   if (typeof message !== 'string' || !/\d/.test(message)) return null;
   const found = extract(message.slice(0, MAX_INLINE));
-  const { findings } = checkNumbers(found);
-  const refs = found.items.filter((i) => i.kind === 'citation' && i.form === 'reference').length;
-  const cited = refs || found.items.filter((i) => i.kind === 'citation').length;
-  const ids = refs ? 0 : found.items.filter((i) => ['doi', 'arxiv', 'pmid'].includes(i.kind)).length;
-  const parts = [];
+  const { findings } = checkNumbers(found, { figures: true });
   const byLabel = new Map();
   for (const f of findings) byLabel.set(f.label, (byLabel.get(f.label) || 0) + 1);
-  for (const [label, n] of byLabel) parts.push(`${n} ${label}${n === 1 || label.endsWith('drift') ? '' : label.endsWith('mismatch') ? 'es' : 's'}`);
+  const parts = [...byLabel].map(([label, n]) => `${n} ${label}${n === 1 || label.endsWith('drift') ? '' : label.endsWith('mismatch') ? 'es' : 's'}`);
   // The answer has no line numbers to point at, so the first one is spelled out.
-  if (findings.length) parts[0] += `: ${clip(findings[0].quote, 60)}, should be ${clip(findings[0].correct, 40)}`;
-  const citations = Math.max(cited, ids);
-  return parts.length || citations ? { wrong: parts.join(' · ') || null, findings: findings.length, citations } : null;
+  if (findings.length) parts[0] += `: ${showFigures(findings[0].figures)}`;
+  const citations = countCitations(found);
+  return parts.length || citations ? { wrong: parts.join(' · ') || null, figures: findings.slice(0, 5).map((f) => ({ label: f.label, ...f.figures })), findings: findings.length, citations } : null;
+}
+
+// How many sources an answer cites. An identifier inside a reference, or on the same
+// line as an in-text citation, is the same source, not another one. A full reference
+// doomdiff could not read is still a source.
+function countCitations({ items, skipped }) {
+  const cites = items.filter((i) => i.kind === 'citation');
+  const refs = cites.filter((i) => i.form === 'reference');
+  const ids = items.filter((i) => ['doi', 'arxiv', 'pmid'].includes(i.kind) && !refs.some((r) => i.start >= r.start && i.end <= r.end + 1));
+  const unread = skipped.filter((x) => /^full reference/.test(x.what)).length;
+  const perLine = new Map(); // line -> [in-text citations, identifiers]
+  const at = (line) => { if (!perLine.has(line)) perLine.set(line, [0, 0]); return perLine.get(line); };
+  if (!refs.length) for (const c of cites) at(c.line)[0]++; // with a reference list, in-text citations repeat it
+  for (const i of ids) at(i.line)[1]++;
+  return refs.length + unread + [...perLine.values()].reduce((n, [c, i]) => n + Math.max(c, i), 0);
 }
 
 // The hook's whole line, or null for silence. Something wrong is always said.

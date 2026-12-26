@@ -182,8 +182,9 @@ function extract(source) {
   citations(text, work, markdownLinks, add, skip);
   const tableSpans = tables(work, starts, add, skip);
   const listSpans = listTotals(work, starts, add);
+  const totalSpans = statedTotals(text, work, add, skip);
   const taken = items.filter((i) => i.kind === 'citation').map((i) => [i.start, i.end]);
-  const figures = arithmetic(work, add, skip, [...tableSpans, ...listSpans, ...taken])
+  const figures = arithmetic(work, add, skip, [...tableSpans, ...listSpans, ...totalSpans, ...taken])
     .map(([start, end]) => ({ line: lineOf(start), start, end, quote: around(text, start, end) }));
 
   items.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -293,6 +294,26 @@ function citations(text, work, markdownLinks, add, skip) {
     const first = nameWords(splitNames(authors)[0] || '').pop();
     return !!first && refs.some((r) => r.year === year && r.words.has(first));
   };
+
+  // A full reference with no "References" heading over it, as in a chat answer:
+  // "1. Smith, J., & Lee, A. (2020). "Title." *Venue*." Authors with initials, the
+  // year in brackets straight after them, then a title. "Smith, J. (2020) showed" is a
+  // sentence, so the title must follow a full stop or open with a quote or italics.
+  for (const m of prose.matchAll(/^[^\n]{20,900}$/gm)) {
+    if (inList(m.index)) continue;
+    const marker = (MARKER.exec(m[0]) || /^\s*/.exec(m[0]))[0].length;
+    const start = m.index + marker;
+    let raw = text.slice(start, m.index + m[0].length);
+    for (const l of markdownLinks) if (l.start >= start && l.end <= m.index + m[0].length) raw = raw.replace(text.slice(l.start, l.end), () => l.text);
+    const body = raw.replace(/\*\*|__/g, '').replace(/<?https?:\/\/[^\s<>]+>?/gi, ' ').replace(/(?:doi:\s*)?10\.\d{4,9}\/\S+/gi, ' ').replace(/\s+/g, ' ').trim();
+    const people = peopleEnd(body);
+    if (!people || !/(?:^|[\s,])\p{Lu}\./u.test(body.slice(0, people)) || !new RegExp(String.raw`^[\s.,]*\(${YEAR}[a-z]?(?:,[^)]{1,30})?\)(?:[.:,]\s*["“*_]?\p{Lu}|\s*["“*_]\p{Lu})`, 'u').test(body.slice(people))) continue;
+    const p = parseEntry(body);
+    if (!p || !p.title) continue;
+    add('citation', start, m.index + m[0].trimEnd().length, { ...p, venue: parseVenue(body), form: 'reference', evidence: 'full reference' });
+    refs.push({ words: new Set(nameWords(p.authors)), year: p.year });
+    claim(m.index, m.index + m[0].length);
+  }
 
   // (Author, Year), with a title before it or not; several split by ";"
   for (const m of prose.matchAll(/[([]([^()[\]\n]{3,200}(?:\n[^()[\]\n]{1,200})?)[)\]]/g)) {
@@ -614,6 +635,59 @@ function parseEntry(raw) {
   return null;
 }
 
+// --- totals stated in words ---------------------------------------------------
+// "The base takes 3 calls, the diff takes 4, and scope adds 2, for a total of 10."
+// Only a plain list counts: one figure in each part, the same kind of thing
+// throughout, and no word that could mean anything but adding. Anything else that
+// states a total is listed as not read. `earlier` holds the figures before the
+// sentence in its paragraph, which the total may include.
+
+const TOTAL_WORDS = String.raw`(?:(?:,\s*)?(?:for|with|giving|making|bringing\s+(?:it|us|that|the\s+total)\s+to|which\s+(?:is|makes|gives)|so\s+that(?:['’]s|\s+is|\s+makes))\s+(?:a|the)\s+(?:combined\s+|grand\s+|overall\s+)?total\s+of|,\s*(?:(?:which\s+)?(?:totall?ing|totals|adding\s+up\s+to|adds\s+up\s+to|comes\s+to)|so\s+the\s+total\s+(?:is|comes\s+to)))`;
+const NUMBER_WORD = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|dozens?|couple|few|several|some|another|rest|remaining|remainder|both|single)\b/i;
+const NOT_ADDING = /\b(?:minus|less|fewer|remov\w*|delet\w*|sav(?:e|es|ed|ing)|drop\w*|cut\w*|reduc\w*|subtract\w*|exclud\w*|except|without|los[et]\w*|refund\w*|discount\w*|off|return\w*|cancel\w*|each|every|per|times|twice|double\w*|triple\w*|half|average\w*|includ\w*|of which|from|to|between|about|around|roughly|approximately|nearly|almost|over|under|more|most|least|beyond|besides|apart|aside|addition|also|along|together|extra|other|already|again|if|or|not)\b/i;
+
+function statedTotals(text, work, add, skip) {
+  const spans = [];
+  const clean = work.replace(/\*\*|__/g, '  ');
+  const re = new RegExp(String.raw`${TOTAL_WORDS}\s+(${QTY})(${UNIT})`, 'gi');
+  for (const m of clean.matchAll(re)) {
+    // The sentence, and the paragraph before it.
+    const para = Math.max(clean.lastIndexOf('\n\n', m.index) + 1, m.index - 2000, 0);
+    const before = clean.slice(para, m.index);
+    let from = para;
+    for (const b of before.matchAll(/[.!?:]\s+|\n(?=\s*(?:[-*+]|\d+[.)])\s)/g)) from = para + b.index + b[0].length;
+    const lead = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?["“'(]*/.exec(clean.slice(from, m.index))[0].length;
+    from += lead;
+    const list = clean.slice(from, m.index);
+    const end = m.index + m[0].length - (resultUnit(m[2], []) ? 0 : m[2].length);
+    const rest = /^[^.!?\n]*/.exec(clean.slice(end))[0];
+    const unsure = () => skip('states a total, but doomdiff cannot be sure what adds up to it', from, end);
+    const tokens = (s) => s.match(/\d+(?:[.,]\d+)*/g) || [];
+    if (!tokens(list).length) continue; // "a total of 10 files": nothing to add up
+    // A number hidden in a link, code or an address was blanked: the list is not whole.
+    if (tokens(text.slice(from, m.index)).length !== tokens(list).length) { unsure(); continue; }
+    if (/[=%|×÷*/^+~≈<>]/.test(list) || NUMBER_WORD.test(before) || NOT_ADDING.test(list) || /\d/.test(rest) || NUMBER_WORD.test(rest) || /\b(?:includ|plus|with|count)/i.test(rest)) { unsure(); continue; }
+    const parts = list.split(/[;]|,(?!\d)|\b(?:and|plus)\b/).map((s) => s.trim()).filter(Boolean);
+    while (parts.length && !/\d/.test(parts[0])) parts.shift(); // "In the default run, ..."
+    const operands = [];
+    let kind = null; // the words after the first figure that has any: "git calls"
+    let good = parts.length >= 2;
+    for (const p of parts) {
+      const q = new RegExp(String.raw`^(?:[^\d$€£]*[\s(])?(${QTY})(?=$|[\s).])([^\d]*)$`).exec(p);
+      const n = q && parseQty(q[1]);
+      if (!n || n.percent || (!n.currency && !n.scale && new RegExp(`^${YEAR}$`).test(n.value))) { good = false; break; }
+      const words = (/^\s+((?:(?!(?:in|for|on|at|by|of|with|when|while|as|is|are|was|were|the|a|an|that|which|ran|run|runs|went|go|goes|failed|passed)\b)[A-Za-z][\w-]*\s*){1,3})/i.exec(q[2]) || ['', ''])[1].toLowerCase().trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/s$/, ''));
+      if (words.length) { if (!kind) kind = words; else if (!words.some((w) => kind.includes(w))) { good = false; break; } }
+      operands.push(n);
+    }
+    const result = parseQty(m[1]);
+    if (!good || !result || result.percent) { unsure(); continue; }
+    add('statedTotal', from, end, { operands, result, earlier: tokens(clean.slice(para, from)).map((t) => t.replace(/,/g, '')) });
+    spans.push([from, end]);
+  }
+  return spans;
+}
+
 // --- arithmetic -------------------------------------------------------------
 
 // Returns [start, end] of every number left over once the claims are read.
@@ -682,6 +756,17 @@ function arithmetic(work, add, skip, notProse) {
   all(new RegExp(String.raw`(?<![\d.,$€£%])(${NUM}(?:\s?${SCALE}\b)?)[ \t]*([A-Za-z]+)(?:,?[ \t\n]+(?!at\b)[A-Za-z-]+){0,6},?\s+(?:at|@|for)\s+(?:(?:an?|the|about|around)\s+)?(?:[A-Za-z-]+\s+){0,5}?${PRICE}${COMES}`, 'g'), (m) => priced(m, m[1], m[2], m[3], m[4], m[5]));
   all(new RegExp(String.raw`(?<![\d.,])${PRICE}\s*[x×*]\s*(${NUM}(?:\s?${SCALE}\b)?)[ \t]*([A-Za-z]*)${COMES}`, 'g'), (m) => priced(m, m[3], m[4], m[1], m[2], m[5]));
   all(new RegExp(String.raw`(?<![\d.,$€£%])(${NUM}(?:\s?${SCALE}\b)?)[ \t]*([A-Za-z]+)\s*[x×*]\s*${PRICE}${COMES}`, 'g'), (m) => priced(m, m[1], m[2], m[3], m[4], m[5]));
+
+  // "3 + 4 + 2 is 9". Additions only: "a 2 x 4 is 10 feet long" is not a sum.
+  all(new RegExp(String.raw`(?<![\w.,$€£%])(?<![-+−–×*·÷/=(^][ \t]*)(${QTY}(?:[ \t]*\+[ \t]*${QTY}){1,40})[ \t]+(?:is|makes|gives|comes to|adds up to)[ \t]+(${QTY})(?![\d.,]*\d)`, 'g'), (m) => {
+    const end = m.index + m[0].length;
+    if (/^\s*(?:[+×*÷/^=]|[-−–]\s*\d|[xX]\s*\d)/.test(prose.slice(end, end + 12)) || resultGoesOn(prose, end)) return null;
+    const operands = m[1].split('+').map((q) => parseQty(q));
+    const result = parseQty(m[2]);
+    if (!result || operands.some((o) => !o)) return null;
+    add('equation', m.index, end, { operands, ops: operands.slice(1).map(() => '+'), result, approx: false, resultWord: null });
+    return [m.index, end];
+  });
 
   // "A op B [op C ...] = R", the whole chain or nothing: reading only
   // "3 + 4 = 9" out of "2 + 3 + 4 = 9" would invent an error. Capped at 40 steps

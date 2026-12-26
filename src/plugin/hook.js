@@ -82,14 +82,15 @@ async function main() {
   if (event === 'SessionStart') store.sweep(data, dir);
 
   // Always, whether or not any file changed: most prompts are questions, and the
-  // answer is all there is to check. Claude's answer is read while git is already working on the snapshot. The
-  // answer itself is never stored.
+  // answer is all there is to check. Claude's answer is read while git is already
+  // working on the snapshot. No wording from the answer is stored, only the numbers
+  // of a wrong figure, for `doomdiff session`.
   const locating = store.locateRepo(payload.cwd || process.cwd());
   locating.catch(() => {});
   let said = null;
   const textAt = performance.now();
   if (event === 'Stop') try { said = require('../text/report').inlineText(payload.last_assistant_message); } catch (e) { extra.text_error = String(e.message || e).split('\n')[0].slice(0, 300); }
-  if (event === 'Stop') extra.text = { ms: Math.round(performance.now() - textAt), findings: said ? said.findings : 0, citations: said ? said.citations : 0 };
+  if (event === 'Stop') extra.text = { ms: Math.round(performance.now() - textAt), findings: said ? said.findings : 0, citations: said ? said.citations : 0, ...(said && said.figures.length ? { wrong: said.figures } : {}) };
   const toldFile = path.join(dir, 'citations-told'); // once per session
   const unreadTold = path.join(dir, 'unread-told'); // once per session too
   const speak = (code, unread = null) => {

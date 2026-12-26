@@ -5,6 +5,7 @@
 const path = require('path');
 const { palette, describeQuiet, quietLabel, LABEL, delta, LABEL_W, KIND_W } = require('./text');
 const { KEEP_DAYS } = require('../plugin/store');
+const { showFigures } = require('../text/numbers');
 
 const MAX_FILES = 8;
 const pl = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -31,10 +32,16 @@ function headline(r) {
   }
   const where = (xs) => { const u = [...new Set(xs)]; const nums = u.filter((x) => x !== 'between'); return nums.length ? ` (${who(nums)}${u.includes('between') ? ', between prompts' : ''})` : ' (between prompts)'; };
   if (nd) findings.push(`${pl(nd, 'import')} dangling${where(dangling)}`);
+  // From Claude's answers. Citations are not findings, so they come after.
+  const answered = (k) => { const ps = r.prompts.filter((p) => p.answer && p.answer[k]); return [ps.reduce((a, p) => a + p.answer[k], 0), ps.map((p) => p.n)]; };
+  const [nw, wrongIn] = answered('findings');
+  const [nc, citedIn] = answered('citations');
+  if (nw) findings.push(`${pl(nw, 'wrong figure')}${where(wrongIn)}`);
   if (nq) findings.push(`${pl(nq, 'quiet addition')}${where(quiet)}`);
+  if (nc) findings.push(`${pl(nc, 'citation')} not looked up${where(citedIn)}`);
   const open = r.prompts.filter((p) => !p.stopped).length;
   if (open) findings.push(`${pl(open, 'prompt')} ended, unknown how`);
-  return [...parts, ...findings.slice(0, 3)];
+  return [...parts, ...findings.slice(0, 3), ...(findings.length > 3 ? [`${findings.length - 3} more`] : [])];
 }
 
 function renderSession(r, { color = false, verbose = false } = {}) {
@@ -103,6 +110,14 @@ function renderSession(r, { color = false, verbose = false } = {}) {
     }
     return out;
   };
+  const answerRows = (p) => {
+    if (!p.answer) return [];
+    const { findings, wrong, citations } = p.answer;
+    const out = wrong.map((w) => `${c.red(c.bold('wrong figure'))}    ${w.label}: ${showFigures(w)}  ${c.dim('[in the answer]')}`);
+    if (findings > wrong.length) out.push(`${c.red(c.bold('wrong figure'))}    ${wrong.length ? `+ ${findings - wrong.length} more` : findings} in the answer`);
+    if (citations) out.push(`${c.yellow(c.bold('citations'))}       ${citations} in the answer, not looked up. ${c.dim(`Save it and run doomdiff text <file> to check ${citations === 1 ? 'it' : 'them'}`)}`);
+    return out;
+  };
   const since = (s) => {
     if (s.noBaseline) return c.dim('no snapshot before this prompt and no commit to compare with');
     if (s.baselineIsHead) return c.dim(`no snapshot before this prompt: compared with commit ${s.baselineIsHead}, so uncommitted work from before the session is included`);
@@ -143,6 +158,7 @@ function renderSession(r, { color = false, verbose = false } = {}) {
       } else if (p.snapshotError) {
         rows.push(c.yellow('ended, but no snapshot could be taken at its end'));
       }
+      rows.push(...answerRows(p));
       if (!last) {
         block(`prompt ${p.n}`, [...rows, c.dim(`no snapshot after it: its changes are counted with prompt ${s.prompts[i + 1].n}`)], c.cyan);
         return;
@@ -153,7 +169,7 @@ function renderSession(r, { color = false, verbose = false } = {}) {
       if (s.diffError) rows.push(c.yellow(`changes could not be read: ${s.diffError}`));
       if (ns.length > 1) rows.push(c.dim(`changes below cover ${who(ns)}`));
       if (span2) rows.push(span2);
-      block(`prompt ${p.n}`, [...rows, ...findingsRows(s), ...files(s.changes)], s.still.length || s.quiet.length ? c.red : c.cyan);
+      block(`prompt ${p.n}`, [...rows, ...findingsRows(s), ...files(s.changes)], s.still.length || s.quiet.length || (p.answer && p.answer.findings) ? c.red : c.cyan);
     });
   }
 

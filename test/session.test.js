@@ -245,7 +245,9 @@ test('the hook reads the answer: a wrong sum or citations, offline, and never st
   fs.rmSync(path.join(d, 'src/lib/parse.ts'));
   assert.deepStrictEqual(said(say('Removed it. 2 + 2 = 5.')), { systemMessage: 'doomdiff: 1 import dangling · 1 arithmetic drift: 2 + 2 = 5, should be 4' }, 'one line for both');
   const log = fs.readFileSync(path.join(data, 'sessions', 't', 'events.jsonl'), 'utf8');
-  assert.ok(!/enrolled|Smith|Jones|jobs ran|128 \+|2 \+ 2/.test(log), 'the answer is not stored'); // not a bare 128: a hash or a time can contain it
+  assert.ok(!/enrolled|people|Smith|Jones|jobs ran|12 x 4|Renamed/.test(log), 'the answer is not stored');
+  const kept = log.trim().split('\n').map((l) => JSON.parse(l)).flatMap((e) => (e.text && e.text.wrong) || []);
+  assert.deepStrictEqual(kept[0], { label: 'arithmetic drift', how: 'sum', operands: ['128', '94'], ops: ['+'], stated: '232', correct: '222' }, 'numbers only');
 });
 
 test('the hook says once a session that there are files it cannot parse', () => {

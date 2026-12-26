@@ -410,7 +410,9 @@ so, except where a limit below says it doesn't.
   type checker or the tests. Run them after an undo. Every report with an undo says so.
 - **`doomdiff text` reads patterns, not meaning.** It does not read sums with
   brackets, powers or fractions, numbers written as words, or anything inside code. It
-  says so when it meets one, except for numbers in words. A name and a year alone are
+  says so when it meets one, except for numbers in words. A total stated in words ("3
+  calls, 4 and 2, for a total of 10") is called wrong only when nothing else could
+  explain it, such as a product or a figure from an earlier sentence. A name and a year alone are
   never treated as a citation.
 - **Aliases from bundler config are not read.** That means aliases set only in Vite,
   webpack or Babel. An import through one that ends in a removed file's name is
@@ -478,8 +480,20 @@ any. After that they are only mentioned beside something wrong:
 Stop says: doomdiff: 3 citations in that answer, not looked up. Run `doomdiff text <file>` to check them.
 ```
 
-This check is offline: the hook never uses the network, and the answer is never
-stored. To look the citations up, save the text and run `doomdiff text` on it.
+This check is offline: the hook never uses the network. The answer is never stored,
+and neither is any of its wording. So that `doomdiff session` can show a wrong figure
+later, the log keeps its numbers: the operands, the stated figure and the correct one.
+To look the citations up, save the text and run `doomdiff text` on it.
+
+In the session report they appear under their prompt and in the headline:
+
+```
+doomdiff        4 prompts · 3 imports dangling (prompt 4) · 1 wrong figure (prompt 3) · 2 citations not looked up (prompt 3)
+```
+
+The headline shows at most three, in this order: dangling imports, wrong figures, quiet
+additions, citations, prompts with no end. If there are more, it says how many. A wrong
+figure is a finding, so the exit code is 1. Citations on their own are not.
 
 **The session report.** Run it in the repository the session worked in:
 
@@ -556,7 +570,8 @@ repository:
 - the first 500 characters of each prompt, with a note when it was cut (people
   paste keys and whole files into prompts)
 - a scratch index and the blobs of changed files
-- how many wrong figures and citations each answer had, but not the answer
+- how many wrong figures and citations each answer had, and the numbers of up to five
+  wrong figures (operands, stated, correct), but none of the answer's wording
 - empty marker files recording what has already been mentioned in the session
 
 **`doomdiff text` stores its lookups there too,** in `citations.json` in the latest

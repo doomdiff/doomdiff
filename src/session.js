@@ -141,7 +141,7 @@ async function sessionReport({ cwd, data = null, sessionId = null, list = false 
   for (const e of s.events) {
     if (e.event === 'UserPromptSubmit') {
       if (e.cwd && !store.inside(e.cwd, repo.root)) continue; // another repo in the same session
-      const p = { n: ++n, id: e.prompt_id, t: e.t, text: e.prompt, chars: e.prompt_chars, truncated: e.truncated, stopped: false };
+      const p = { n: ++n, id: e.prompt_id, t: e.t, text: e.prompt, chars: e.prompt_chars, truncated: e.truncated, stopped: false, answer: null };
       prompts.push(p); pending.push(p); promptById.set(e.prompt_id, p);
       continue;
     }
@@ -152,9 +152,14 @@ async function sessionReport({ cwd, data = null, sessionId = null, list = false 
     if (e.key !== repo.key && !(failedHere && e.event === 'Stop')) continue;
     if (e.event === 'Stop') {
       let p = promptById.get(e.prompt_id);
-      if (!p) { p = { n: ++n, id: e.prompt_id, t: e.t, text: null, stopped: false }; prompts.push(p); pending.push(p); promptById.set(e.prompt_id, p); }
+      if (!p) { p = { n: ++n, id: e.prompt_id, t: e.t, text: null, stopped: false, answer: null }; prompts.push(p); pending.push(p); promptById.set(e.prompt_id, p); }
       p.stopped = true;
       p.stoppedAt = e.t;
+      // What the hook's check of Claude's answer found. Stop can fire more than once.
+      if (e.text && (e.text.findings || e.text.citations)) {
+        const was = p.answer || { findings: 0, citations: 0, wrong: [] };
+        p.answer = { findings: was.findings + (e.text.findings || 0), citations: was.citations + (e.text.citations || 0), wrong: [...was.wrong, ...(e.text.wrong || [])] };
+      }
       if (e.error || !e.tree) { p.snapshotError = e.error || 'no snapshot'; continue; } // stays pending: folds into the next snapshot
       segments.push({ kind: 'prompt', from: prev, to: e, prompts: pending, main: p });
       prev = e; pending = [];
@@ -257,7 +262,7 @@ const clean = (seg) => ({
   resumed: !!seg.resumed, diffError: seg.diffError || null,
 });
 
-const sessionHasFindings = (r) => !!r.segments && r.segments.some((s) => s.still.length || s.quiet.length);
+const sessionHasFindings = (r) => !!r.segments && (r.segments.some((s) => s.still.length || s.quiet.length) || r.prompts.some((p) => p.answer && p.answer.findings));
 
 // The one line shown under Claude's answer when a prompt ends ("Stop says: …").
 // Counts and nouns only; null when the prompt is clean.
