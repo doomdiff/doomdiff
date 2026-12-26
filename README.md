@@ -412,7 +412,10 @@ so, except where a limit below says it doesn't.
   brackets, powers or fractions, numbers written as words, or anything inside code. It
   says so when it meets one, except for numbers in words. A total stated in words ("3
   calls, 4 and 2, for a total of 10") is called wrong only when nothing else could
-  explain it, such as a product or a figure from an earlier sentence. A name and a year alone are
+  explain it, such as a product or a figure from an earlier sentence. The evidence for that
+  check is uneven: on real documents it has been shown to decline readily when unsure,
+  but it has judged very few real wrong totals, so check the sum yourself when it calls
+  one wrong. A name and a year alone are
   never treated as a citation.
 - **Aliases from bundler config are not read.** That means aliases set only in Vite,
   webpack or Babel. An import through one that ends in a removed file's name is
