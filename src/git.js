@@ -7,7 +7,10 @@
 //    temporary object directory, with the real one attached read-only as an
 //    alternate.
 //  - A ref can never be read as an option: refs starting with '-' are refused
-//    (git forbids them anyway) and rev-parse gets --end-of-options.
+//    (git forbids them anyway). rev-parse is not given --end-of-options, because it
+//    prints that back as a line of its own output.
+//  - The index is only ever copied with copyIndex, which keeps git's own protection
+//    against missing a same-size edit.
 //
 // Process start is the dominant cost on Windows (~130ms per git call measured),
 // so the calls run in two parallel stages rather than one after another.
@@ -76,13 +79,16 @@ async function inspect(cwd, ref) {
   const grep = grepImportLines(cwd);
   try {
     const [rp, mb, ls] = await Promise.all([
-      git(cwd, ['rev-parse', '--show-toplevel', '--absolute-git-dir', '--end-of-options', `${ref}^{commit}`, 'HEAD^{commit}'], { allowFail: true }),
+      git(cwd, ['rev-parse', '--show-toplevel', '--absolute-git-dir', `${ref}^{commit}`, 'HEAD^{commit}'], { allowFail: true }),
       git(cwd, ['merge-base', ref, 'HEAD'], { allowFail: true }),
-      git(cwd, ['ls-files', '-z', '-t', '--cached', '--others', '--exclude-standard', '--full-name', '--', ':(top)'], { allowFail: true }),
+      git(cwd, ['ls-files', '-z', '-v', '--cached', '--others', '--exclude-standard', '--full-name', '--', ':(top)'], { allowFail: true }),
     ]);
     if (!rp.ok) diagnose(cwd, ref); // always throws
-    const [root, gitDir, refSha, head] = rp.out.trim().split(/\r?\n/);
+    const [root, gitDir, refSha, head, ...rest] = rp.out.trim().split(/\r?\n/);
     if (!mb.ok) throw new UserError(`'${ref}' and HEAD share no history.`);
+    // Read by position, so make sure nothing has shifted.
+    const isSha = (x) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(x || '');
+    if (rest.length || !isSha(refSha) || !isSha(head) || !isSha(mb.out.trim())) throw new Error('git rev-parse gave an answer doomdiff does not understand');
     if (!ls.ok) throw new UserError(`git ls-files failed: ${ls.stderr.trim()}`);
     let scratch = early;
     if (!scratch || !samePath(scratch.gitDir, gitDir)) {
@@ -121,6 +127,18 @@ function guessGitDir(cwd) {
   }
 }
 
+// Copy an index file and keep its modified time. git calls a file unchanged when its
+// size and modified time match the index, and looks at the contents too only if the
+// file is at least as new as the index file. A copy gets a new modified time on Linux
+// (not on Windows), which makes every file look older than the index: a same-size edit
+// made in the second the index was written then goes unseen. The time is read before
+// copying and rounded down to a second, so any error makes git check more, not less.
+function copyIndex(from, to) {
+  const seconds = Math.floor(fs.statSync(from).mtimeMs / 1000);
+  fs.copyFileSync(from, to);
+  fs.utimesSync(to, seconds, seconds);
+}
+
 // A scratch copy of the index with every untracked (not ignored) file added as
 // intent-to-add, so git diff sees new files and can pair them with deletions
 // as renames. Objects git writes on the way go to a scratch directory.
@@ -149,7 +167,7 @@ function scratchIndex(cwd, gitDir) {
   const ready = (async () => {
     fs.mkdirSync(tmpObjects, { recursive: true });
     const realIndex = process.env.GIT_INDEX_FILE ? path.resolve(cwd, process.env.GIT_INDEX_FILE) : path.join(gitDir, 'index');
-    if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, tmpIndex);
+    if (fs.existsSync(realIndex)) copyIndex(realIndex, tmpIndex);
     else await git(cwd, ['read-tree', 'HEAD'], { env, allowFail: true }); // reads objects, writes only the scratch index
     await git(cwd, ['add', '--all', '--intent-to-add'], { env: stageEnv });
   })();
@@ -184,14 +202,18 @@ function suggestRefs(cwd, ref) {
 function parseLsFiles(out) {
   const tracked = new Set();
   const untracked = [];
+  const hidden = []; // git was told not to look: assume-unchanged (lower case) or skip-worktree (S)
   for (const entry of out.split('\0')) {
     if (!entry) continue;
     const p = entry.slice(2);
     if (p.endsWith('/')) continue; // nested repository
     if (entry[0] === '?') untracked.push(p);
-    else tracked.add(p);
+    else {
+      tracked.add(p);
+      if (/[a-zS]/.test(entry[0])) hidden.push(p);
+    }
   }
-  return { tracked: [...tracked], untracked };
+  return { tracked: [...tracked], untracked, hidden };
 }
 
 // Every line in a JS/TS file (tracked or untracked, not ignored) that looks
@@ -310,4 +332,4 @@ async function readAtCommit(root, commit, paths, opts = {}) {
   return result;
 }
 
-module.exports = { git, gitSync, inspect, changeset, parseDiff, readAtCommit, grepImportLines };
+module.exports = { git, gitSync, copyIndex, inspect, changeset, parseDiff, readAtCommit, grepImportLines };

@@ -22,7 +22,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { git } = require('../git');
+const { git, copyIndex } = require('../git');
 
 const STAGE_CONFIG = ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
 const PROMPT_CHARS = 500;
@@ -56,7 +56,7 @@ async function snapshot(repo, store, seedIndex = repo.index) {
   const index = path.join(store, 'index');
   const objects = path.join(store, 'objects');
   fs.mkdirSync(objects, { recursive: true });
-  if (!fs.existsSync(index) && fs.existsSync(seedIndex)) fs.copyFileSync(seedIndex, index);
+  if (!fs.existsSync(index) && fs.existsSync(seedIndex)) copyIndex(seedIndex, index);
   const env = { GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: '' };
   for (let attempt = 0; ; attempt++) {
     try {

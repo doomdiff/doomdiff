@@ -402,6 +402,12 @@ so, except where a limit below says it doesn't.
   against. Tracked env files such as `.env.example` are checked.
 - **yarn.lock, pnpm-lock.yaml and bun lockfiles are not parsed.** A change to one is
   reported with its line counts. `package-lock.json` is parsed.
+- **An edit git cannot see is not reported.** git calls a file unchanged when its size and
+  modified time are unchanged. If an edit keeps the size and something then puts the old
+  modified time back (`cp -p`, `rsync -t`), `git status` and `git diff` can miss it, and so
+  can doomdiff. The report cannot tell when this happens.
+- **Files git was told to ignore changes to are not checked.** That is any file marked
+  `assume-unchanged` or `skip-worktree`. The run counts them and names one.
 - **No monorepos.** Only the root `package.json` and the root tsconfig/jsconfig path
   aliases are read. A nested `package.json` change, or nested aliases when they
   matter, are reported as not checked.

@@ -162,6 +162,10 @@ async function analyse({ cwd, since, task = null }) {
     if (unread) notChecked.push(unread);
   }
 
+  // A sparse checkout marks files that are simply not on disk; those cannot have changed.
+  const hidden = files.hidden.filter((f) => fs.existsSync(path.join(repo.root, f)));
+  if (hidden.length) notChecked.push(`${plural(hidden.length, 'file')} marked assume-unchanged or skip-worktree, so git hides any change to ${hidden.length === 1 ? 'it' : 'them'}, e.g. ${hidden[0]}`);
+
   for (const c of changes) if (c.submodule) notChecked.push(`submodule ${c.path} ${c.status}, its contents are not inspected`);
 
   return {
