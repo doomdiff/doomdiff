@@ -1,16 +1,29 @@
 'use strict';
 
-const HELP = `doomdiff: what an AI coding session actually changed, from git and the file system.
+const HELP = `doomdiff: checks the figures and citations in AI-written text, and reports what an AI
+coding session actually changed.
 
 usage
-  doomdiff [--since <ref>] [--task "what you asked for"] [--json] [--verbose] [--timing]
   doomdiff text <file> [--offline] [--json] [--verbose]
+  doomdiff [--since <ref>] [--task "what you asked for"] [--json] [--verbose] [--timing]
   doomdiff session [--list] [--session <id>] [--data <dir>] [--json] [--verbose]
 
+doomdiff text
+  Checks the figures and citations in a markdown or plain text document. Reads
+  piped text when no file is given. Three sections: WRONG, with the failure
+  pattern of each finding; NOT CHECKED, printed on every run; CLEAN, a count.
+  Exit codes as below.
+  --offline       look nothing up; every citation goes to NOT CHECKED
+  --verbose, -v   list everything that is otherwise only counted
+  --json          machine-readable report
+  The document never leaves your machine. The citations in it are looked up at
+  doi.org, Crossref, arXiv, PubMed and the linked sites.
+
+doomdiff
+  Reports what an AI coding session actually changed, from git and the file system.
   Run it inside a git repository. It compares the merge-base of <ref> and HEAD
   with the working tree, including staged, unstaged and untracked files.
 
-options
   --since <ref>   base to compare against (default: main). The merge-base with
                   HEAD is used, so commits on <ref> after you branched are ignored.
   --task <text>   what you asked for. Files it names are the scope; enables the
@@ -46,17 +59,6 @@ exit codes
   0  nothing found (silent, or only "not checked" lines)
   1  findings
   2  error of any kind, in one line on stderr. DOOMDIFF_DEBUG=1 adds a stack trace.
-
-doomdiff text
-  Checks the figures and citations in a markdown or plain text document. Reads
-  piped text when no file is given. Three sections: WRONG, with the failure
-  pattern of each finding; NOT CHECKED, printed on every run; CLEAN, a count.
-  Exit codes as above.
-  --offline       look nothing up; every citation goes to NOT CHECKED
-  --verbose, -v   list everything that is otherwise only counted
-  --json          machine-readable report
-  The document never leaves your machine. The citations in it are looked up at
-  doi.org, Crossref, arXiv, PubMed and the linked sites.
 
 doomdiff session
   With the Claude Code plugin installed, a snapshot of the working tree is
