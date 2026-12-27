@@ -1,16 +1,43 @@
 # doomdiff
 
-Reports what an AI coding session actually changed, next to what you asked for.
+Checks the figures and citations in AI-written text, and reports what an AI coding
+session actually changed.
 
-It reads git and the file system and prints facts: files that were deleted but are
-still imported, changed files the task never mentioned, dependencies and config that
-changed on the side, and the exact git commands that put the out-of-scope files back.
-There are no model calls in it, now or later. It never writes to the repository it
-inspects, and it never runs the undo commands it prints.
+`doomdiff text report.md` recomputes the sums, averages and percentages in a document,
+and looks up its citations to see whether they exist and match. It says what is wrong,
+what it could not check, and why. There are no model calls in it, now or later, and your
+document never leaves your machine: only the citations in it are looked up.
 
-A second command, `doomdiff text`, checks AI-written documents: it recomputes the
-figures and looks up the citations. It is described
-[below](#checking-a-document-doomdiff-text).
+```
+doomdiff text   teacher-burnout.md  2 wrong · 0 not checked · 7 checked out
+
+WRONG           arithmetic drift  line 47
+                  Total: 50, 49, 49, mean 48
+                  stated    48
+                  correct   about 49.3
+                  why       the mean of the 3 rows of "Total"
+                fabricated citation  line 84
+                  Osei, K. A. (2019). Secondary employment and occupational stress among basic school teachers in Ghana. …
+                  stated    pages 44–61 of African Journal of Teacher Education, volume 8
+                  correct   "Preparing Namibian Student Teachers …", Niipare, pages 25–52; "Prevalence of …", Kuyokwa and others, pages 53–68
+                  why       those pages belong to other articles, and Crossref has no paper with this title and author
+
+NOT CHECKED     16 figures with no calculation stated, so nothing to recompute  (--verbose to list)
+                whether the text is true, or its sources say what it claims: never checked
+
+CLEAN           7 checked out: 3 calculations, 4 citations and links
+```
+
+[More on checking a document](#checking-a-document-doomdiff-text).
+
+## What an AI coding session changed
+
+Run in a git repository, plain `doomdiff` reports what a session actually changed, next to
+what you asked for. It reads git and the file system and prints facts: files that were
+deleted but are still imported, changed files the task never mentioned, dependencies and
+config that changed on the side, and the exact git commands that put the out-of-scope
+files back. It never writes to the repository it inspects, and it never runs the undo
+commands it prints.
 
 ```
 doomdiff        3 imports dangling · 6 of 8 files outside scope · 6 quiet additions
@@ -120,25 +147,7 @@ doomdiff text report.md
 doomdiff text report.md --offline
 ```
 
-```
-doomdiff text   teacher-burnout.md  2 wrong · 0 not checked · 7 checked out
-
-WRONG           arithmetic drift  line 47
-                  Total: 50, 49, 49, mean 48
-                  stated    48
-                  correct   about 49.3
-                  why       the mean of the 3 rows of "Total"
-                fabricated citation  line 84
-                  Osei, K. A. (2019). Secondary employment and occupational stress among basic school teachers in Ghana. …
-                  stated    pages 44–61 of African Journal of Teacher Education, volume 8
-                  correct   "Preparing Namibian Student Teachers …", Niipare, pages 25–52; "Prevalence of …", Kuyokwa and others, pages 53–68
-                  why       those pages belong to other articles, and Crossref has no paper with this title and author
-
-NOT CHECKED     16 figures with no calculation stated, so nothing to recompute  (--verbose to list)
-                whether the text is true, or its sources say what it claims: never checked
-
-CLEAN           7 checked out: 3 calculations, 4 citations and links
-```
+The example at the top of this page is a real report it printed.
 
 **The document never leaves your machine. The citations in it are looked up** at
 doi.org, Crossref, arXiv, PubMed and the sites it links to, so those services see the
