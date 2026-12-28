@@ -1,6 +1,6 @@
 {
   "name": "doomdiff",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Checks the figures and citations in AI-written text, and reports what an AI coding session actually changed.",
   "keywords": [
     "claude-code",

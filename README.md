@@ -92,6 +92,7 @@ prints a report, because it can never check everything in a document.)
 
 It needs Node 20 or later and git 2.31 or later. It has only been tested on Node 24.
 It has no dependencies and no build step.
+[CHANGELOG.md](CHANGELOG.md) says what changed in each version.
 
 **In a project.** Add it as a dev dependency, so everyone on the project and CI
 run the same version:
