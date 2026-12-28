@@ -28,6 +28,13 @@
 const fs = require('fs');
 const path = require('path');
 
+// The hook never uses the network, and neither may the git it starts. In a partial
+// clone (git clone --filter=...) git fetches any object it is missing from the remote,
+// on its own. The first setting turns that off from git 2.45; the second allows no
+// transport at all, for older versions.
+process.env.GIT_NO_LAZY_FETCH = '1';
+process.env.GIT_ALLOW_PROTOCOL = 'none';
+
 // Same as store.sessionDir, which may be the thing that cannot be loaded.
 const sessionDir = (data, id) => path.join(data, 'sessions', String(id || 'unknown').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100));
 

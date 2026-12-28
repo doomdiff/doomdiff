@@ -31,6 +31,7 @@
     "bin.js",
     "src/",
     ".claude-plugin/",
+    "!.claude-plugin/marketplace.json",
     "hooks/"
   ],
   "scripts": {

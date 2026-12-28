@@ -1,5 +1,13 @@
 {
   "name": "doomdiff",
   "version": "0.1.0",
-  "description": "Checks the figures and citations in AI-written text, and reports what an AI coding session actually changed. When each prompt ends it recomputes the figures in the answer and snapshots your git working tree, with no network. Run `doomdiff text <file>` to look up citations, and `doomdiff session` to see what each prompt changed. No model calls, and it never writes to your repository."
+  "description": "Checks the figures and citations in AI-written text, and reports what an AI coding session actually changed. When each prompt ends it recomputes the figures in the answer and snapshots your git working tree, with no network. Run `doomdiff text <file>` to look up citations, and `doomdiff session` to see what each prompt changed. No model calls, and it never writes to your repository.",
+  "author": {
+    "name": "Noor Abid",
+    "url": "https://github.com/doomdiff"
+  },
+  "icon": "./.claude-plugin/icon.png",
+  "network": {
+    "hosts": []
+  }
 }

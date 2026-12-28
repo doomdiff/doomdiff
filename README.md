@@ -107,16 +107,24 @@ npx doomdiff --since main
 npx doomdiff --since main
 ```
 
-**As a Claude Code plugin.** The same package contains the plugin that records
-what each prompt changed (see below). After `npm i -D doomdiff`, start Claude
-Code with it loaded:
+**As a Claude Code plugin.** The plugin checks the figures in each answer and records
+what each prompt changed (see below). In Claude Code 2.1.275 or later:
+
+```
+/plugin install doomdiff --marketplace doomdiff/doomdiff
+```
+
+That stays installed. The plugin does not add a `doomdiff` command to your terminal, so
+use `npx doomdiff session` for its report.
+
+The npm package contains the same plugin. To try it for one session only, start Claude
+Code with it loaded after `npm i -D doomdiff`:
 
 ```
 claude --plugin-dir ./node_modules/doomdiff
 ```
 
-`--plugin-dir` loads it for that session only. After the session, run
-`npx doomdiff session` in the same repository.
+After the session, run `npx doomdiff session` in the same repository.
 
 ## Running it
 
@@ -323,9 +331,12 @@ arrays with `neverRun: true`.
 ## What it promises
 
 - **No model calls.** The code checks read only `git` and `fs`.
-- **Network.** The code checks never use the network. `doomdiff text` looks up
-  citations unless you pass --offline. Your document is never sent anywhere — only
-  the citations in it are looked up.
+- **Network.** `doomdiff text` looks up citations unless you pass --offline. Your
+  document is never sent anywhere — only the citations in it are looked up. The code
+  checks make no network requests themselves, with one exception that comes from git: in a
+  partial clone (`git clone --filter=…`), plain `doomdiff` can make git fetch file
+  contents the clone left out, from that repository's own remote. The plugin's hooks
+  never use the network, in any clone: they switch that off.
 - **It never writes to the inspected repository.**
   - `GIT_OPTIONAL_LOCKS=0` is set for every git call.
   - Untracked files are added as intent-to-add to a scratch copy of the index in the
@@ -529,11 +540,7 @@ doomdiff session [--list] [--session <id>] [--data <dir>] [--json] [--verbose]
 
 It exits 0 if nothing was found, 1 with findings, and 2 if nothing was recorded.
 
-To use the plugin, start Claude Code with it loaded (see Install):
-
-```
-claude --plugin-dir ./node_modules/doomdiff
-```
+To use the plugin, see [Install](#install).
 
 **What a prompt's changes mean.** Snapshots are taken when a prompt ends, not
 when it starts, so a prompt's changes run from the end of the previous prompt to

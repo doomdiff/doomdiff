@@ -1,0 +1,14 @@
+{
+  "name": "doomdiff",
+  "description": "Checks the figures and citations in AI-written text, and reports what an AI coding session actually changed.",
+  "owner": {
+    "name": "Noor Abid"
+  },
+  "plugins": [
+    {
+      "name": "doomdiff",
+      "source": "./",
+      "description": "Checks the figures and citations in AI-written text, and reports what an AI coding session actually changed."
+    }
+  ]
+}

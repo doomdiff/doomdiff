@@ -73,9 +73,11 @@ doomdiff session
 
 what it is and is not
   - Facts only. No model calls.
-  - The code checks never use the network. \`doomdiff text\` looks up citations
-    unless you pass --offline. Your document is never sent anywhere — only the
-    citations in it are looked up.
+  - \`doomdiff text\` looks up citations unless you pass --offline. Your document
+    is never sent anywhere — only the citations in it are looked up. The code
+    checks make no network requests, except that in a partial clone git may
+    fetch missing file contents from the repository's own remote. The plugin's
+    hooks never use the network.
   - Never writes to the repository it inspects: it works on a scratch copy of
     the index and a scratch object directory, with optional git locks off.
   - JavaScript and TypeScript projects in git. Not Python, Go or others.
