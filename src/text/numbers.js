@@ -93,6 +93,8 @@ function evaluate(vals, ops) {
   return v.slice(1).reduce((a, b, i) => (o[i] === '+' ? { x: plus(a.x, b.x), lo: plus(a.lo, b.lo), hi: plus(a.hi, b.hi) } : { x: minus(a.x, b.x), lo: minus(a.lo, b.hi), hi: minus(a.hi, b.lo) }), v[0]);
 }
 
+const withUnit = (q) => q.raw + (q.unit && !q.raw.endsWith(q.unit) ? ` ${q.unit}` : '');
+
 function equation(e) {
   const units = [...e.operands, e.result].map((q) => q.unit).filter(Boolean);
   const inTime = units.some((u) => (UNITS.get(u.toLowerCase()) || {}).family === 'time');
@@ -157,6 +159,8 @@ function equation(e) {
   const step = soft ? roundStep(R) : R.step;
   if (within(value, R.v, step)) return { ok: true };
   const correct = show(value, { ...style, max: Math.max(4, R.places + 1) });
+  const SIGN = { '+': '+', '-': '−', '*': '×', '/': '÷' };
+  const unsure = (not) => ({ not, closest: `${e.operands.map((q, i) => (i ? `${SIGN[e.ops[i - 1]]} ` : '') + withUnit(q)).join(' ')} = ${correct}` });
 
   // Data sizes come in thousands or in 1,024s; accept either.
   if (factor && families.has('data')) {
@@ -170,23 +174,102 @@ function equation(e) {
   }
   const top = plus(over(got.hi, per), R.half);
   const low = minus(over(got.lo, per), R.half);
-  if (A.some((a) => a.fuzzy) && cmp(R.v, low) >= 0 && cmp(R.v, top) <= 0) return no('off by no more than the rounding of the figures shown');
-  if (!R.scale && A.some((a) => a.scale) && A.every((a) => a.scale === A[0].scale) && adds && within(value, times(R.v, ten(A[0].scale)), ten(A[0].scale))) return no('the result leaves out "million" or similar');
-  if (muls && !R.percent && within(times(value, HUNDRED), R.v, R.step)) return no('the result may be a percentage with no % sign');
+  if (A.some((a) => a.fuzzy) && cmp(R.v, low) >= 0 && cmp(R.v, top) <= 0) return unsure('off by no more than the rounding of the figures shown');
+  if (!R.scale && A.some((a) => a.scale) && A.every((a) => a.scale === A[0].scale) && adds && within(value, times(R.v, ten(A[0].scale)), ten(A[0].scale))) return unsure('the result leaves out "million" or similar');
+  if (muls && !R.percent && within(times(value, HUNDRED), R.v, R.step)) return unsure('the result may be a percentage with no % sign');
   // The figures disagree, but perhaps only because of what the letters mean.
-  if ([...A, R].some((a) => a.unit && !a.known && a.unit.length === 1)) return no('has letters that may be variables');
-  if (e.resultWord && A.some((a) => a.unit)) return no('the result may be in a different unit');
+  if ([...A, R].some((a) => a.unit && !a.known && a.unit.length === 1)) return unsure('has letters that may be variables');
+  if (e.resultWord && A.some((a) => a.unit)) return unsure('the result may be in a different unit');
   return wrong('arithmetic drift', correct, null);
+}
+
+const sumOf = (V) => V.reduce((a, b) => plus(a, b), ZERO);
+const meanOf = (V) => over(sumOf(V), { n: BigInt(V.length), d: 1n });
+
+// What doomdiff would have worked out, for a claim it declined to judge. Not a
+// verdict: the reader decides. If some reading of the figures gives exactly what was
+// stated, that one is shown; otherwise the plain one, all of them.
+function closestReading(e, mean) {
+  let Q = e.operands; let T = read(e.result);
+  if (Q.length < 2 && e.every) return e.every.every(Boolean) ? closestReading({ ...e, operands: e.every, every: null }, mean) : null;
+  if (Q.length < 2 || Q.length > 12 || new Set(Q.map((q) => q.currency)).size > 1 || new Set(Q.map((q) => q.percent)).size > 1) return null;
+  const raws = Q.map((q) => q.raw);
+  let word = '';
+  if (new Set(Q.map((q) => q.scale)).size > 1) {
+    // "3, 5 and 9 million": the word is said once, for all of them.
+    const last = Q[Q.length - 1];
+    if (Q.slice(0, -1).some((q) => q.scale) || e.result.scale !== last.scale) return null;
+    word = (/[A-Za-z]+$/.exec(last.raw) || [''])[0];
+    Q = Q.map((q) => ({ ...q, scale: 0 })); T = read({ ...e.result, scale: 0 });
+  }
+  const V = Q.map((q) => read(q).v);
+  const style = { currency: Q[0].currency, suffix: Q[0].percent ? '%' : word ? ` ${word}` : '' };
+  const all = Q.map((_, i) => i);
+  const left = e.partial ? ', leaving out figures written as words or inside links and code' : '';
+  const work = (ix) => (mean ? meanOf : sumOf)(ix.map((i) => V[i]));
+  const say = (ix) => `${mean ? `mean of ${ix.map((i) => raws[i]).join(', ')}` : ix.map((i) => raws[i]).join(' + ')} = ${show(work(ix), { ...style, max: mean ? T.places + 1 : 4 })}${left}`;
+  if (within(work(all), T.v, T.step)) return say(all);
+  if (!mean && Q.length <= 4 && !style.currency && !style.suffix && cmp(V.reduce(times), T.v) === 0) return `${raws.join(' × ')} = ${show(T.v)}${left}`;
+  // A run of neighbours: "12 files, 3 new, 4 renamed and 5 edited".
+  for (let n = Q.length - 1; n >= 2; n--) for (let i = 0; i + n <= Q.length; i++) { const ix = all.slice(i, i + n); if (cmp(work(ix), T.v) === 0) return say(ix); }
+  // "3 models on 4 datasets, for a total of 12"
+  if (e.every && e.every.every(Boolean) && e.every.length > Q.length) { const r = closestReading({ ...e, operands: e.every, every: null }, mean); if (r) return r; }
+  return e.weak ? null : say(all);
 }
 
 // "3 calls, 4, and 2, for a total of 10", said in words. Wrong only if nothing else
 // could explain the total: not the product, not some of the figures (a subtotal, or
 // one figure that contains the others), and not figures from earlier in the paragraph.
 function statedTotal(e) {
+  let r = judgeTotal(e);
+  if (r.label && e.unproven) r = { not: 'states a total that is not what its figures add up to, in a form doomdiff does not call wrong' };
+  return r.not ? { ...r, closest: closestReading(e, false) } : r;
+}
+
+// "12, 18 and 24 ms, a mean of 20". Wrong only if it is not the mean of the figures,
+// nor of some of them, nor their median, nor another kind of mean.
+function statedMean(e) {
+  const no = (why) => ({ not: why, closest: closestReading(e, true) });
+  if (e.doubt) return no('states a mean, but doomdiff cannot be sure what it is the mean of');
+  const A = e.operands.map((q) => read(q)); const T = read(e.result);
+  if (new Set([...A, T].map((a) => a.currency).filter(Boolean)).size > 1) return no('mixes currencies, and no exchange rate is given');
+  const V = A.map((a) => a.v);
+  const value = meanOf(V);
+  if (within(value, T.v, soften(e) ? roundStep(T) : T.step)) return { ok: true };
+  const slack = plus(T.half, A.reduce((h, a) => (cmp(a.half, h) > 0 ? a.half : h), ZERO));
+  if (cmp(abs(minus(value, T.v)), slack) <= 0) return no('off by no more than the rounding of the figures shown');
+  const sorted = V.slice().sort(cmp); const mid = sorted.length >> 1;
+  if (cmp(sorted.length % 2 ? sorted[mid] : over(plus(sorted[mid - 1], sorted[mid]), { n: 2n, d: 1n }), T.v) === 0) return no('the stated mean is the median of the figures');
+  const inside = cmp(T.v, sorted[0]) >= 0 && cmp(T.v, sorted[sorted.length - 1]) <= 0;
+  if (T.percent && inside) return no('may be a weighted average');
+  // No mean lies outside its figures. Far outside, it is about something else.
+  const spread = minus(sorted[sorted.length - 1], sorted[0]); const tenth = over(abs(value), { n: 10n, d: 1n });
+  const room = cmp(spread, tenth) > 0 ? spread : tenth;
+  if (cmp(T.v, minus(sorted[0], room)) < 0 || cmp(T.v, plus(sorted[sorted.length - 1], room)) > 0) return no('the stated mean is too far from the figures to be about them');
+  const num = (f) => Number(f.n) / Number(f.d);
+  const near = (x) => Math.abs(x - num(T.v)) <= num(T.half) * 1.0001;
+  if (inside && sorted[0].n > 0n && (near(Math.exp(V.reduce((a, v) => a + Math.log(num(v)), 0) / V.length)) || near(V.length / V.reduce((a, v) => a + 1 / num(v), 0)))) return no('may be a geometric or harmonic mean');
+  const pool = [...V, ...e.earlier.map(dec)];
+  if (pool.length > 14) return no('states a mean after too many figures to be sure which belong to it');
+  for (let set = 1; set < 1 << pool.length; set++) {
+    const some = pool.filter((_, i) => set & (1 << i));
+    if (some.length > 1 && within(meanOf(some), T.v, T.step)) return no('the mean matches only some of the figures, or some from an earlier sentence');
+  }
+  if (e.unproven) return no('states a mean that is not the mean of its figures, in a form doomdiff does not call wrong');
+  const unit = e.result.unit || (e.operands.find((q) => q.unit) || {}).unit;
+  return { label: 'arithmetic drift', stated: e.result.raw, correct: show(value, { currency: T.currency || A[0].currency, suffix: T.percent ? '%' : unit ? ` ${unit}` : '', max: T.places + 1 }), why: `the mean of ${e.operands.map((q) => q.raw).join(', ')}` };
+}
+
+function judgeTotal(e) {
+  if (e.doubt) return { not: 'states a total, but doomdiff cannot be sure what adds up to it' };
   const r = equation({ quote: '', operands: e.operands, ops: e.operands.slice(1).map(() => '+'), result: e.result, approx: false });
   if (!r.label) return r;
   const T = read(e.result).v;
   const V = e.operands.map((q) => read(q).v);
+  const sum = sumOf(V);
+  if (cmp(T, { n: BigInt(V.length), d: 1n }) === 0) return { not: 'the total may count the figures, not add them' };
+  // A slip in adding lands near the sum. Far from it, the total is about something else.
+  if (V.every((v) => v.n > 0n) && (V.some((v) => cmp(v, T) > 0) || cmp(times(T, { n: 3n, d: 1n }), times(sum, { n: 2n, d: 1n })) < 0 || cmp(times(T, { n: 2n, d: 1n }), times(sum, { n: 3n, d: 1n })) > 0)) return { not: 'the total is too far from the sum of the figures to be about them' };
   if (cmp(V.reduce(times), T) === 0) return { not: 'the total is the product of the figures, not their sum' };
   const pool = [...V, ...e.earlier.map(dec)];
   if (pool.length > 14) return { not: 'states a total after too many figures to be sure which belong to it' };
@@ -212,11 +295,9 @@ function percentOf(e) {
   if (within(value, Z.v, soften(e) ? roundStep(Z) : Z.step)) return { ok: true };
   // 33% of 300 = 100: the percentage is the rounded figure, and it is right.
   if (Y.v.n !== 0n && within(times(over(Z.v, Y.v), HUNDRED), P.v, P.step)) return { ok: true };
-  if (Y.scale && !Z.scale && !Z.currency) return { not: 'the result leaves out "million" or similar' };
-  return {
-    label: 'arithmetic drift', stated: e.result.raw,
-    correct: show(value, { currency: Z.currency || Y.currency, suffix: Z.unit ? ` ${Z.unit}` : Z.percent ? '%' : '' }), why: null,
-  };
+  const correct = show(value, { currency: Z.currency || Y.currency, suffix: Z.unit ? ` ${Z.unit}` : Z.percent ? '%' : '' });
+  if (Y.scale && !Z.scale && !Z.currency) return { not: 'the result leaves out "million" or similar', closest: `${e.percent}% of ${withUnit(e.of)} = ${correct}` };
+  return { label: 'arithmetic drift', stated: e.result.raw, correct, why: null };
 }
 
 function share(e) {
@@ -257,11 +338,12 @@ function change(e) {
   const pc = (a, b) => abs(times(over(minus(b, a), a), HUNDRED));
   const value = pc(A.v, B.v);
   const correct = `${pctText(value)}${went ? (went === 'up' ? ' increase' : ' decrease') : ''}`;
+  const closest = `from ${withUnit(e.from)} to ${withUnit(e.to)} is a ${correct}`;
   if (within(value, P.v, step)) {
     if (!went || !e.direction || e.direction === went) return { ok: true };
     return e.directionInQuote
       ? { label: 'arithmetic drift', stated: `${stated} ${e.direction === 'up' ? 'increase' : 'decrease'}`, correct, why: `the figures go ${went}` }
-      : { not: 'the wording around it may say the opposite direction' };
+      : { not: 'the wording around it may say the opposite direction', closest };
   }
   if (A.percent && within(abs(diff), P.v, step)) return { label: 'percentage base error', stated, correct: `${show(abs(diff), { suffix: ' percentage points' })}, or a ${correct}`, why: 'percentage points were given as a percentage' };
   // Divided by the new figure instead of the old one.
@@ -270,7 +352,7 @@ function change(e) {
     const h = (q) => (q.fuzzy || soft ? q.half : ZERO);
     const lo = [minus(A.v, h(A)), plus(A.v, h(A))]; const hi = [minus(B.v, h(B)), plus(B.v, h(B))];
     const ends = [pc(lo[0], hi[0]), pc(lo[0], hi[1]), pc(lo[1], hi[0]), pc(lo[1], hi[1])].sort(cmp);
-    if (cmp(P.v, minus(ends[0], P.half)) >= 0 && cmp(P.v, plus(ends[3], P.half)) <= 0) return { not: 'off by no more than the rounding of the figures shown' };
+    if (cmp(P.v, minus(ends[0], P.half)) >= 0 && cmp(P.v, plus(ends[3], P.half)) <= 0) return { not: 'off by no more than the rounding of the figures shown', closest };
   }
   return { label: 'arithmetic drift', stated, correct, why: null };
 }
@@ -289,21 +371,23 @@ function column(t, c) {
   if (new Set(all.map((q) => (q.unit || '').toLowerCase()).filter(Boolean)).size > 1) return { not: 'mixes units' };
   const sum = V.reduce((a, q) => plus(a, q.v), ZERO);
   if (cmp(sum, T.v) === 0) return { ok: true };
-  if (c.unread.some((u) => !/^(?:[-–—]|n\/?a|nil|none|)$/i.test(u.raw))) return { not: 'has cells doomdiff could not read as numbers' };
+  const suffix = T.percent ? '%' : T.unit ? ` ${T.unit}` : '';
+  const correct = show(sum, { currency: T.currency, suffix, min: T.places });
+  const closest = `the ${V.length} rows doomdiff could read add up to ${correct}`;
+  if (c.unread.some((u) => !/^(?:[-–—]|n\/?a|nil|none|)$/i.test(u.raw))) return { not: 'has cells doomdiff could not read as numbers', closest };
   if (V.length < 2) return { not: 'has only one row to add' };
   // Cents are exact; other decimals, percentages and millions may be rounded.
   const fuzzy = (q) => q.fuzzy || (q.places > 0 && !(q.currency && q.places === 2));
   const slack = all.reduce((a, q) => (fuzzy(q) ? plus(a, q.half) : a), ZERO);
-  if (cmp(abs(minus(sum, T.v)), slack) <= 0) return { not: 'off by no more than the rounding of the figures shown' };
-  if (T.percent && cmp(T.v, HUNDRED) !== 0) return { not: 'its total is a rate, not a sum' };
+  if (cmp(abs(minus(sum, T.v)), slack) <= 0) return { not: 'off by no more than the rounding of the figures shown', closest };
+  if (T.percent && cmp(T.v, HUNDRED) !== 0) return { not: 'its total is a rate, not a sum', closest };
   // "Total users: 900" under "Speed: 50" is not the sum of what is above it.
-  if (t.list && !t.plain) return { not: 'may not be the total of the lines above it' };
-  if (NOT_A_SUM.test(c.name)) return { not: 'its total may be an average or a rate, not a sum' };
+  if (t.list && !t.plain) return { not: 'may not be the total of the lines above it', closest };
+  if (NOT_A_SUM.test(c.name)) return { not: 'its total may be an average or a rate, not a sum', closest };
   const mean = over(sum, { n: BigInt(V.length), d: 1n });
   const sorted = V.map((q) => q.v).sort(cmp);
-  if (within(mean, T.v, T.step) || (cmp(T.v, sorted[0]) >= 0 && cmp(T.v, sorted[sorted.length - 1]) <= 0)) return { not: 'its total is within the range of its rows, so it may be an average' };
-  const suffix = T.percent ? '%' : T.unit ? ` ${T.unit}` : '';
-  return { label: 'total mismatch', stated: c.total.raw, correct: show(sum, { currency: T.currency, suffix, min: T.places }), why: `the ${V.length} rows of "${c.name}" add up to this` };
+  if (within(mean, T.v, T.step) || (cmp(T.v, sorted[0]) >= 0 && cmp(T.v, sorted[sorted.length - 1]) <= 0)) return { not: 'its total is within the range of its rows, so it may be an average', closest: `${closest}, and average ${show(mean, { currency: T.currency, suffix, max: T.places + 1 })}` };
+  return { label: 'total mismatch', stated: c.total.raw, correct, why: `the ${V.length} rows of "${c.name}" add up to this` };
 }
 
 // A mean or median row. The simple average is what a reader would work out; a
@@ -319,12 +403,14 @@ function average(t, c) {
   const mid = sorted.length >> 1;
   const value = t.sum === 'median' ? (sorted.length % 2 ? sorted[mid] : over(plus(sorted[mid - 1], sorted[mid]), { n: 2n, d: 1n })) : over(V.reduce((a, q) => plus(a, q.v), ZERO), { n: BigInt(V.length), d: 1n });
   if (within(value, T.v, T.step)) return { ok: true };
+  const correct = show(value, { currency: T.currency, suffix: T.percent ? '%' : T.unit ? ` ${T.unit}` : '', max: T.places + 1 });
+  const closest = `the simple ${t.sum} of the ${V.length} rows is ${correct}`;
   // The rows themselves may be rounded.
   const slack = plus(T.half, V.reduce((a, q) => (cmp(q.half, a) > 0 ? q.half : a), ZERO));
-  if (cmp(abs(minus(value, T.v)), slack) <= 0) return { not: 'off by no more than the rounding of the figures shown' };
+  if (cmp(abs(minus(value, T.v)), slack) <= 0) return { not: 'off by no more than the rounding of the figures shown', closest };
   const outside = cmp(T.v, minus(sorted[0], slack)) < 0 || cmp(T.v, plus(sorted[sorted.length - 1], slack)) > 0;
-  if (!outside && (t.weights || T.percent)) return { not: 'may be a weighted average' };
-  return { label: 'arithmetic drift', stated: c.total.raw, correct: show(value, { currency: T.currency, suffix: T.percent ? '%' : T.unit ? ` ${T.unit}` : '', max: T.places + 1 }), why: `the ${t.sum} of the ${V.length} rows of "${c.name}"` };
+  if (!outside && (t.weights || T.percent)) return { not: 'may be a weighted average', closest };
+  return { label: 'arithmetic drift', stated: c.total.raw, correct, why: `the ${t.sum} of the ${V.length} rows of "${c.name}"` };
 }
 
 // "110 kg at $33/kg = $3,630"
@@ -341,10 +427,11 @@ function priced(e) {
   }
   const value = times(times(Q.v, factor), P.v);
   if (within(value, R.v, soften(e) ? roundStep(R) : R.step)) return { ok: true };
+  const correct = show(value, { currency: R.currency, min: value.d === 1n ? 0 : 2, max: 2 });
   const h = (q) => (q.fuzzy || soften(e) ? q.half : ZERO);
   const top = plus(times(times(plus(Q.v, h(Q)), factor), plus(P.v, h(P))), R.half); const low = minus(times(times(minus(Q.v, h(Q)), factor), minus(P.v, h(P))), R.half);
-  if ([Q, P, R].some((q) => q.fuzzy) && cmp(R.v, low) >= 0 && cmp(R.v, top) <= 0) return { not: 'off by no more than the rounding of the figures shown' };
-  return { label: 'arithmetic drift', stated: e.result.raw, correct: show(value, { currency: R.currency, min: value.d === 1n ? 0 : 2, max: 2 }), why: 'price times quantity' };
+  if ([Q, P, R].some((q) => q.fuzzy) && cmp(R.v, low) >= 0 && cmp(R.v, top) <= 0) return { not: 'off by no more than the rounding of the figures shown', closest: `${e.qty.raw} × ${e.price.raw} = ${correct}` };
+  return { label: 'arithmetic drift', stated: e.result.raw, correct, why: 'price times quantity' };
 }
 
 // --- ISBN -------------------------------------------------------------------
@@ -379,6 +466,7 @@ function figuresOf(i, r) {
   switch (i.kind) {
     case 'equation': return out('sum', i.operands.map(num), num(i.result), i.ops);
     case 'statedTotal': return out('sum', i.operands.map(num), num(i.result), i.operands.slice(1).map(() => '+'));
+    case 'statedMean': return out('mean', i.operands.map(num), num(i.result));
     case 'percentOf': return out('of', [`${i.percent}%`, num(i.of)], num(i.result));
     case 'share': return out('of', [num(i.part), num(i.of)], `${i.percent}%`);
     case 'change': return out('change', [num(i.from), num(i.to)], r.stated);
@@ -405,7 +493,7 @@ function showFigures(f) {
 
 // --- all of it --------------------------------------------------------------
 
-const CHECKS = { equation, statedTotal, percentOf, share, change, isbn, priced };
+const CHECKS = { equation, statedTotal, statedMean, percentOf, share, change, isbn, priced };
 
 /**
  * @param extracted what extract() returned
@@ -417,7 +505,7 @@ function checkNumbers(extracted, { figures = false } = {}) {
   const file = (r, line, quote, item) => {
     const at = { line, quote: quote.replace(/\s+/g, ' ').trim() };
     if (r.ok) checked.push(at);
-    else if (r.not) notChecked.push({ reason: r.not, ...at });
+    else if (r.not) notChecked.push({ reason: r.not, ...at, ...(r.closest ? { closest: r.closest } : {}) });
     else findings.push({ label: r.label, ...at, stated: r.stated, correct: r.correct, why: r.why, ...(figures ? { figures: figuresOf(item, r) } : {}) });
   };
   for (const i of extracted.items) {

@@ -53,7 +53,7 @@ function openCache(dir = null) {
 }
 
 function lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps }) {
-  const stats = { requests: 0, cached: 0, networkErrors: 0, answered: 0 };
+  const stats = { requests: 0, cached: 0, networkErrors: 0, answered: 0, unreadable: 0 };
   const running = new Map(); // the same address asked for twice at once
   let free = inFlight;
   const queue = [];
@@ -95,10 +95,14 @@ function lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps }) {
     }
   }
 
-  async function get(url, { accept = 'application/json', body = true, slow = false } = {}) {
+  // `reads` says whether a body is the service's own answer. A 200 is not enough: the
+  // login page of a hotel's wifi answers every address with one, and taking it for
+  // "no such record" would call a real paper invented.
+  async function get(url, { accept = 'application/json', body = true, slow = false, reads = null } = {}) {
     const limit = slow ? searchTimeout : timeout;
     const hit = cache.get(url);
-    if (hit) { stats.cached++; return hit; }
+    // 0.1.1 could save a login page as an answer, so what was saved is checked too.
+    if (hit && !(reads && hit.status < 400 && !reads(hit))) { stats.cached++; return hit; }
     if (running.has(url)) { stats.cached++; return running.get(url); }
     const job = inTurn(url, async () => {
       await enter();
@@ -106,6 +110,7 @@ function lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps }) {
         let r = await once(url, accept, body, limit);
         if (r.error === 'network') r = await once(url, accept, body, limit); // one retry, for network errors only
         if (r.error === 'network') stats.networkErrors++;
+        if (!r.error && reads && r.status < 400 && !reads(r)) { r = { error: 'unreadable', status: r.status }; stats.answered--; stats.unreadable++; }
         if (!r.error && (r.status < 400 || r.status === 404 || r.status === 410)) cache.set(url, r);
         return r;
       } finally { leave(); }
@@ -116,11 +121,15 @@ function lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps }) {
   return { get, stats };
 }
 
+const isJson = (key) => (r) => { const j = json(r); return !!j && typeof j === 'object' && key in j; };
 const json = (r) => { try { return JSON.parse(r.body); } catch { return null; } };
 // Why a lookup gave no answer, in words for the report.
-// A verdict that could change on a rerun always says so.
+// A verdict that could change on a rerun always says so. "Could not be reached" and
+// "not found" are different facts: the first says nothing about the source.
 const TIMED_OUT = 'lookup timed out, rerun may resolve this';
-const failed = (r, who) => (r.error === 'timeout' ? `${TIMED_OUT} (${who} did not answer)` : r.error ? `${who} could not be reached, rerun may resolve this` : `${who} answered with an error (${r.status}), rerun may resolve this`);
+const failed = (r, who) => (r.error === 'timeout' ? `${TIMED_OUT} (${who} did not answer)` : r.error === 'unreadable' ? `${who} could not be reached: something else answered in its place, such as a wifi login page, rerun may resolve this` : r.error ? `${who} could not be reached, rerun may resolve this` : `${who} answered with an error (${r.status}), rerun may resolve this`);
+const FAILED = { lookup: 'failed' };
+const NOT_FOUND = { lookup: 'not found' };
 const canChange = (why) => /rerun may resolve this/.test(why || '');
 
 // --- records ----------------------------------------------------------------
@@ -146,11 +155,11 @@ async function byDoi(net, doi) {
   const arxiv = /^10\.48550\/arxiv\.(.+)$/i.exec(doi); // arXiv's own DOIs
   if (arxiv) return byArxiv(net, arxiv[1]);
   const id = encodeURIComponent(doi).replace(/%2F/gi, '/');
-  const h = await net.get(`https://doi.org/api/handles/${id}`);
+  const h = await net.get(`https://doi.org/api/handles/${id}`, { reads: isJson('responseCode') });
   const answer = h.body && json(h);
   if (answer && answer.responseCode === 100) return { missing: true, said: `doi.org: "${doi}" is not registered` };
   if (h.error || !answer || answer.responseCode !== 1) return { unknown: failed(h, 'doi.org') };
-  const c = await net.get(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
+  const c = await net.get(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { reads: isJson('message') });
   let m = !c.error && c.status === 200 ? (json(c) || {}).message : null;
   if (!m && !c.error && c.status === 404) {
     const other = await net.get(`https://doi.org/${id}`, { accept: 'application/vnd.citationstyles.csl+json' });
@@ -162,7 +171,7 @@ async function byDoi(net, doi) {
 }
 
 async function byArxiv(net, id) {
-  const r = await net.get(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`, { accept: 'application/atom+xml' });
+  const r = await net.get(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`, { accept: 'application/atom+xml', reads: (x) => /<feed[\s>]/.test(x.body) });
   if (r.error || r.status !== 200) return { unknown: failed(r, 'arXiv') };
   const entry = /<entry>([\s\S]*?)<\/entry>/.exec(r.body);
   const title = entry && plain((/<title>([\s\S]*?)<\/title>/.exec(entry[1]) || [])[1]);
@@ -173,7 +182,7 @@ async function byArxiv(net, id) {
 }
 
 async function byPubmed(net, id) {
-  const r = await net.get(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&tool=doomdiff&id=${id}`);
+  const r = await net.get(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&tool=doomdiff&id=${id}`, { reads: isJson('result') });
   if (r.error || r.status !== 200) return { unknown: failed(r, 'PubMed') };
   const m = ((json(r) || {}).result || {})[id];
   if (m && m.error) return { missing: true, said: `PubMed: ${m.error} (id ${id})` };
@@ -184,7 +193,7 @@ async function byPubmed(net, id) {
 
 async function byTitle(net, claim) {
   // By title only: a wrong author in the document must not hide the real paper.
-  const r = await net.get(`https://api.crossref.org/works?rows=5&select=DOI,title,subtitle,author,issued,published-print,published-online,container-title&query.title=${encodeURIComponent(claim.title.slice(0, 300))}`, { slow: true });
+  const r = await net.get(`https://api.crossref.org/works?rows=5&select=DOI,title,subtitle,author,issued,published-print,published-online,container-title&query.title=${encodeURIComponent(claim.title.slice(0, 300))}`, { slow: true, reads: isJson('message') });
   if (r.error || r.status !== 200) return { unknown: failed(r, 'Crossref') };
   const items = ((json(r) || {}).message || {}).items || [];
   const ranked = items.map((m) => { const record = fromCsl(m); return { record, like: compare(claim, record) }; })
@@ -214,7 +223,7 @@ async function onThosePages(net, claim, venue) {
   const want = venue.pages;
   let named = [];
   for (const rows of [20, 500]) { // the short list is quick; common names ("Science") need the long one
-    const j = await net.get(`https://api.crossref.org/journals?rows=${rows}&query=${encodeURIComponent(venue.journal)}`, { slow: true });
+    const j = await net.get(`https://api.crossref.org/journals?rows=${rows}&query=${encodeURIComponent(venue.journal)}`, { slow: true, reads: isJson('message') });
     if (j.error || j.status !== 200) return { why: failed(j, 'Crossref') };
     const message = (json(j) || {}).message || {};
     named = (message.items || []).filter((x) => journalName(x.title) === journalName(venue.journal) && (x.ISSN || []).length);
@@ -226,7 +235,7 @@ async function onThosePages(net, claim, venue) {
   const same = named.filter((x) => x.counts && x.counts['total-dois'] > 0);
   if (same.length > 1) return { why: `Crossref has ${same.length} journals called "${venue.journal}"` };
   const issn = (same[0] || named[0]).ISSN[0] || [...issns][0];
-  const r = await net.get(`https://api.crossref.org/journals/${issn}/works?rows=1000&select=DOI,title,subtitle,author,issued,published-print,volume,issue,page,type&filter=type:journal-article,from-pub-date:${claim.year - 1},until-pub-date:${claim.year + 1}`, { slow: true });
+  const r = await net.get(`https://api.crossref.org/journals/${issn}/works?rows=1000&select=DOI,title,subtitle,author,issued,published-print,volume,issue,page,type&filter=type:journal-article,from-pub-date:${claim.year - 1},until-pub-date:${claim.year + 1}`, { slow: true, reads: isJson('message') });
   if (r.error || r.status !== 200) return { why: failed(r, 'Crossref') };
   const message = (json(r) || {}).message || {};
   const all = (message.items || []).filter((m) => String(m.volume || '').trim() === venue.volume).map((m) => ({ record: fromCsl(m), issue: m.issue ? String(m.issue).trim() : null, pages: pageRange(m.page), page: m.page }));
@@ -423,7 +432,7 @@ function isPrivate(url) {
 /**
  * @param extracted what extract() returned
  * @returns findings {label, line, quote, stated, correct, why, scores?}[],
- *   checked {line, quote, got, scores?}[], notChecked {reason, label?, line, quote, got?, scores?}[],
+ *   checked {line, quote, got, scores?}[], notChecked {reason, label?, line, quote, got?, scores?, lookup?}[],
  *   inText: in-text citations answered by their reference,
  *   network {requests, cached, unreachable, offline}
  */
@@ -459,6 +468,8 @@ async function checkCitations(extracted, { offline = false, fetch = globalThis.f
   }
   for (const i of ids) if (!owner.has(i)) jobs.push({ item: i, claim: {}, ids: [i] });
 
+  // `lookup` is 'failed' when no usable answer came back, 'not found' when the service
+  // answered and its search did not turn the source up, and absent when neither is what happened.
   const cannot = (job, reason, more = {}) => notChecked.push({ label: 'unverifiable citation', reason, ...at(job.item), ...more });
   const find = (job, label, stated, correct, why, scores) => findings.push({ label, ...at(job.item), stated, correct, why, ...(scores ? { scores } : {}) });
   const pass = (job, got, scores) => checked.push({ ...at(job.item), got, ...(scores ? { scores } : {}) });
@@ -485,9 +496,9 @@ async function checkCitations(extracted, { offline = false, fetch = globalThis.f
         if (s.good) return find(job, 'mismatched citation', named, `${describe(s.good.record)}, DOI ${s.good.record.doi}`, `the paper is real, but the identifier is not: ${r.said}`, { title: round(s.good.like.title), authors: round(s.good.like.authors), yearsApart: s.good.like.yearsApart });
         // The identifier is certainly false. Whether the paper is too is not known yet.
         if (s.unknown) return find(job, 'mismatched citation', named, 'no such record', `${r.said}. Whether the paper itself exists is not known: ${s.unknown}`);
-        return find(job, 'fabricated citation', named, 'no such record', job.claim.title ? `${r.said}, and Crossref has no paper with this title and author` : r.said);
+        return find(job, 'fabricated citation', named, 'no such record', job.claim.title ? `${r.said}, and Crossref's search did not find this title and author` : r.said);
       }
-      if (!r.record) return cannot(job, r.unknown);
+      if (!r.record) return cannot(job, r.unknown, canChange(r.unknown) ? FAILED : {});
       const v = judge(job.claim, r.record);
       if (v.verdict === 'match') return pass(job, v.got, v.scores);
       if (v.verdict === 'unsure') return cannot(job, `${named}: ${v.why}`, { got: v.got, scores: v.scores });
@@ -497,7 +508,7 @@ async function checkCitations(extracted, { offline = false, fetch = globalThis.f
 
     if (job.item.kind === 'citation' && job.claim.title) {
       const s = await search(job);
-      if (s.unknown) return cannot(job, s.unknown);
+      if (s.unknown) return cannot(job, s.unknown, FAILED);
       if (s.good) return pass(job, `${describe(s.good.record)}, DOI ${s.good.record.doi}`, { title: round(s.good.like.title), authors: round(s.good.like.authors), yearsApart: s.good.like.yearsApart });
       const b = s.best;
       const more = b ? { got: `${describe(b.record)}, DOI ${b.record.doi}`, scores: { title: round(b.like.title), authors: round(b.like.authors), yearsApart: b.like.yearsApart } } : {};
@@ -508,38 +519,45 @@ async function checkCitations(extracted, { offline = false, fetch = globalThis.f
         const cited = `pages ${v.pages[0]}–${v.pages[1]} of ${v.journal}, volume ${v.volume}`;
         if (p.here) return cannot(job, `the paper is in that volume, but on page ${p.here.page || '(none given)'}`, { got: `${describe(p.here.record)}, DOI ${p.here.record.doi}` });
         if (p.taken) {
-          return find(job, 'fabricated citation', cited, p.taken.map((x) => `"${x.record.title}", ${x.record.authors.slice(0, 2).join(' and ')}${x.record.authors.length > 2 ? ' and others' : ''}, pages ${x.pages[0]}–${x.pages[1]}, DOI ${x.record.doi}`).join('; '), 'those pages belong to other articles, and Crossref has no paper with this title and author', more.scores);
+          return find(job, 'fabricated citation', cited, p.taken.map((x) => `"${x.record.title}", ${x.record.authors.slice(0, 2).join(' and ')}${x.record.authors.length > 2 ? ' and others' : ''}, pages ${x.pages[0]}–${x.pages[1]}, DOI ${x.record.doi}`).join('; '), 'those pages belong to other articles, and Crossref\'s search did not find this title and author', more.scores);
         }
-        if (p.tooLarge) return cannot(job, `page check not attempted: ${v.journal} publishes too much for doomdiff to see a whole volume. Crossref's title search did not find this paper`, { ...more, tooLarge: true });
-        if (canChange(p.why)) return cannot(job, `${p.why}. Crossref has no paper with this title and author, and who is on the cited pages is still unknown`, more);
-        return cannot(job, `Crossref has no paper with this title and author, and its pages could not settle it: ${p.why}`, more);
+        if (p.tooLarge) return cannot(job, `page check not attempted: ${v.journal} publishes too much for doomdiff to see a whole volume. Crossref's title search did not find this paper`, { ...more, ...NOT_FOUND, tooLarge: true });
+        if (canChange(p.why)) return cannot(job, `${p.why}. Crossref's search did not find this title and author, and who is on the cited pages is still unknown`, { ...more, ...NOT_FOUND });
+        return cannot(job, `Crossref's search did not find this title and author, and its pages could not settle it: ${p.why}`, { ...more, ...NOT_FOUND });
       }
       if (b && b.like.title >= SAME) return cannot(job, 'Crossref has this title, but with different authors or year', more);
-      cannot(job, 'no DOI is given, and Crossref has no paper with this title. It may be invented, or just not in Crossref', more);
+      cannot(job, 'no DOI is given, and Crossref\'s search did not find this title. It may be invented, or just not in Crossref', { ...more, ...NOT_FOUND });
     } else if (job.item.kind === 'citation') cannot(job, 'gives no title doomdiff could read, so there is nothing to look up');
 
     for (const l of links) await link(l);
   }
 
   const nameless = [];
+  const answeredLinks = []; // judged once everything else is in
   async function link(l) {
     const job = { item: l };
     if (isPrivate(l.url)) return cannot(job, 'a private, local or example address, not looked up');
     const r = await net.get(l.url.replace(/#.*$/, ''), { accept: 'text/html,*/*', body: false });
     // Is the site gone, or is this computer offline? Known once everything else is in.
     if (r.error === 'network' && r.code === 'ENOTFOUND') return void nameless.push(job);
-    if (r.error) return cannot(job, failed(r, 'the site'));
+    if (r.error) return cannot(job, failed(r, 'the site'), FAILED);
+    answeredLinks.push(() => settle(job, l, r));
+  }
+  function settle(job, l, r) {
+    // Something is answering in the place of real services, so this may be its page too.
+    if (net.stats.unreadable) return cannot(job, failed({ error: 'unreadable' }, 'the site'), FAILED);
     if (r.status === 404 || r.status === 410) return find(job, 'dead link', l.url, `the site answered ${r.status}`, r.status === 410 ? 'the page was removed' : 'the page was not found');
-    if (r.status >= 400) return cannot(job, `the site refused an automated check (${r.status}); the page may be fine`);
+    if (r.status >= 400) return cannot(job, `the site refused an automated check (${r.status}); the page may be fine`, FAILED);
     return pass(job, `answered ${r.status}${r.url.replace(/\/$/, '') !== l.url.replace(/#.*$/, '').replace(/\/$/, '') ? `, redirected to ${r.url}` : ''}`);
   }
 
   if (offline) for (const j of jobs) cannot(j, 'not looked up (--offline)');
   else {
-    await Promise.all(jobs.map((j) => run(j).catch((e) => cannot(j, `the lookup failed: ${String(e.message).slice(0, 100)}`))));
+    await Promise.all(jobs.map((j) => run(j).catch((e) => cannot(j, `the lookup failed: ${String(e.message).slice(0, 100)}`, FAILED))));
+    for (const judgeLink of answeredLinks) judgeLink();
     for (const job of nameless) {
       if (net.stats.answered > 0) find(job, 'dead link', job.item.url, 'the site does not exist', 'its name could not be found');
-      else cannot(job, failed({ error: 'network' }, 'the site'));
+      else cannot(job, failed({ error: 'network' }, 'the site'), FAILED);
     }
     cache.save();
   }

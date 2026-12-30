@@ -11,6 +11,10 @@ const { spawnSync } = require('child_process');
 const { makeGit, write } = require('./fixture');
 
 const ROOT = path.join(__dirname, '..');
+// Making a partial clone fetches; that is this test's doing, not doomdiff's, so
+// test/offline.js is not told about it.
+const OUTSIDE = { ...process.env };
+delete OUTSIDE.GIT_TRACE2_EVENT;
 const cleanup = [];
 test.after(() => cleanup.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'doomdiff-net-')); cleanup.push(d); return d; };
@@ -25,7 +29,7 @@ test('no hook contacts the remote, even in a partial clone, and the snapshots st
   write(src, 'src/b.ts', 'export const b = 1;\n');
   g('add', '-A'); g('commit', '-qm', 'base');
   const clone = path.join(tmp(), 'clone');
-  const made = spawnSync('git', ['clone', '-q', '--filter=blob:none', '-c', 'core.autocrlf=true', `file://${path.sep === '\\' ? '/' : ''}${src.replace(/\\/g, '/')}`, clone], { encoding: 'utf8' });
+  const made = spawnSync('git', ['clone', '-q', '--filter=blob:none', '-c', 'core.autocrlf=true', `file://${path.sep === '\\' ? '/' : ''}${src.replace(/\\/g, '/')}`, clone], { encoding: 'utf8', env: OUTSIDE });
   assert.strictEqual(made.status, 0, made.stderr);
 
   const data = tmp();
@@ -59,4 +63,19 @@ test('no file the hooks load can use the network: only the citation lookups can,
   assert.ok(r.citations >= 2, 'it saw the citations and still looked nothing up');
   const plugin = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
   assert.deepStrictEqual(plugin.network, { hosts: [] });
+});
+
+test('plain doomdiff in a partial clone with no network: an error and exit 2, not a report that looks clean', () => {
+  const src = tmp();
+  const g = makeGit(src);
+  g('init', '-q', '-b', 'main');
+  g('config', 'uploadpack.allowFilter', 'true'); g('config', 'uploadpack.allowAnySHA1InWant', 'true');
+  write(src, 'src/a.ts', 'export const a = 1;\n'); g('add', '-A'); g('commit', '-qm', 'base');
+  g('checkout', '-qb', 'work'); write(src, 'src/a.ts', 'export const a = 2;\n'); g('add', '-A'); g('commit', '-qm', 'edit');
+  const clone = path.join(tmp(), 'clone');
+  const made = spawnSync('git', ['clone', '-q', '-b', 'work', '--filter=blob:none', `file://${path.sep === '\\' ? '/' : ''}${src.replace(/\\/g, '/')}`, clone], { encoding: 'utf8', env: OUTSIDE });
+  assert.strictEqual(made.status, 0, made.stderr);
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin.js'), '--since', 'origin/main'], { cwd: clone, encoding: 'utf8', env: { ...OUTSIDE, GIT_ALLOW_PROTOCOL: 'none' } });
+  assert.deepStrictEqual([r.status, r.stdout], [2, '']);
+  assert.match(r.stderr, /^doomdiff: git diff failed: /);
 });

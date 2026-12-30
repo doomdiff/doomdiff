@@ -1,7 +1,9 @@
 'use strict';
 // `doomdiff text`: puts the number and citation checks together and prints them.
-// Three sections, in the code report's layout:
-//   WRONG        findings that were verified, each with its failure pattern
+// Sections, in the code report's layout (the middle two only when they apply):
+//   WRONG          findings that were verified, each with its failure pattern
+//   LOOKUP FAILED  no usable answer came back; says nothing about the source
+//   NOT FOUND      the service answered, but its search did not turn it up; not proof
 //   NOT CHECKED  printed on every run, clean or not, so silence is never read as
 //                approval
 //   CLEAN        one line: how much did check out
@@ -49,7 +51,10 @@ function headline(r) {
   const parts = [];
   if (r.wrong.length) parts.push(`${r.wrong.length} wrong`);
   // Bare figures make no claim to check; they have their own line below.
-  parts.push(`${r.notChecked.filter((n) => n.reason !== FIGURE).length} not checked`);
+  const count = (lookup) => r.notChecked.filter((n) => n.lookup === lookup && n.reason !== FIGURE).length;
+  if (count('failed')) parts.push(`${pl(count('failed'), 'lookup')} failed`);
+  if (count('not found')) parts.push(`${count('not found')} not found`);
+  parts.push(`${count(undefined)} not checked`);
   parts.push(`${r.clean.figures + r.clean.citations} checked out`);
   return parts.join(' · ');
 }
@@ -72,25 +77,33 @@ function renderReport(r, { name = 'stdin', color = false, verbose = false } = {}
     section('WRONG', rows, c.red);
   }
 
-  const groups = new Map();
-  for (const n of r.notChecked) { if (!groups.has(n.reason)) groups.set(n.reason, []); groups.get(n.reason).push(n); }
-  const rows = [];
-  const changing = [...r.wrong, ...r.notChecked].filter((n) => n.canChange).length;
-  if (r.network.unreachable) rows.push(c.yellow('the network could not be reached, so no citation was looked up'));
-  else if (changing) rows.push(c.yellow(`${pl(changing, 'result')} below could change on a rerun, because a lookup failed or timed out`));
-  // Single items first, then what is only counted.
-  const rolled = [];
-  for (const [reason, list] of groups) {
-    if (ROLLED_UP[reason] && !verbose) { rolled.push(`${ROLLED_UP[reason](list.length)}  ${c.dim(reason === FIGURE ? '(--verbose to list)' : lineList(list))}`); continue; }
-    rows.push(`${reason}`);
-    for (const n of verbose ? list : list.slice(0, SHOWN)) {
-      rows.push(`  ${c.dim(`line ${n.line}`)}  ${clip(n.quote, verbose ? Infinity : 110)}`);
-      if (n.got) rows.push(`    ${c.dim(`closest: ${clip(n.got, verbose ? Infinity : 150)}`)}`);
+  // Items by reason: single ones first, then what is only counted.
+  const rowsOf = (items) => {
+    const groups = new Map();
+    for (const n of items) { if (!groups.has(n.reason)) groups.set(n.reason, []); groups.get(n.reason).push(n); }
+    const rows = [];
+    const rolled = [];
+    for (const [reason, list] of groups) {
+      if (ROLLED_UP[reason] && !verbose) { rolled.push(`${ROLLED_UP[reason](list.length)}  ${c.dim(reason === FIGURE ? '(--verbose to list)' : lineList(list))}`); continue; }
+      rows.push(`${reason}`);
+      for (const n of verbose ? list : list.slice(0, SHOWN)) {
+        rows.push(`  ${c.dim(`line ${n.line}`)}  ${clip(n.quote, verbose ? Infinity : 110)}`);
+        if (n.closest) rows.push(`    ${c.dim(`closest reading: ${clip(n.closest, verbose ? Infinity : 150)}`)}`);
+        if (n.got) rows.push(`    ${c.dim(`closest: ${clip(n.got, verbose ? Infinity : 150)}`)}`);
+      }
+      if (!verbose && list.length > SHOWN) rows.push(c.dim(`  + ${list.length - SHOWN} more  (--verbose to list)`));
     }
-    if (!verbose && list.length > SHOWN) rows.push(c.dim(`  + ${list.length - SHOWN} more  (--verbose to list)`));
-  }
-  rows.push(...rolled, c.dim('whether the text is true, or its sources say what it claims: never checked'));
-  section('NOT CHECKED', rows, c.yellow);
+    return [...rows, ...rolled];
+  };
+  const kind = (lookup) => r.notChecked.filter((n) => n.lookup === lookup);
+  const changing = [...r.wrong, ...r.notChecked].filter((n) => n.canChange).length;
+  const rerun = r.network.unreachable ? [c.yellow('the network could not be reached, so no citation was looked up')]
+    : changing ? [c.yellow(`${pl(changing, 'result')} could change on a rerun, because a lookup failed or timed out`)] : [];
+  const failed = kind('failed');
+  if (failed.length) section('LOOKUP FAILED', [...rerun.splice(0), ...rowsOf(failed), c.dim('no usable answer came back, which says nothing about these sources')], c.yellow);
+  const missing = kind('not found');
+  if (missing.length) section('NOT FOUND', [...rerun.splice(0), ...rowsOf(missing), c.dim('the service answered, but its search did not turn these up. It misses real papers too, so this is not proof')], c.yellow);
+  section('NOT CHECKED', [...rerun, ...rowsOf(kind(undefined)), c.dim('whether the text is true, or its sources say what it claims: never checked')], c.yellow);
 
   const n = r.clean.figures + r.clean.citations;
   const parts = [r.clean.figures && pl(r.clean.figures, 'calculation'), r.clean.citations && pl(r.clean.citations, 'citation or link', 'citations and links')].filter(Boolean);

@@ -20,7 +20,7 @@ WRONG           arithmetic drift  line 47
                   Osei, K. A. (2019). Secondary employment and occupational stress among basic school teachers in Ghana. …
                   stated    pages 44–61 of African Journal of Teacher Education, volume 8
                   correct   "Preparing Namibian Student Teachers …", Niipare, pages 25–52; "Prevalence of …", Kuyokwa and others, pages 53–68
-                  why       those pages belong to other articles, and Crossref has no paper with this title and author
+                  why       those pages belong to other articles, and Crossref's search did not find this title and author
 
 NOT CHECKED     16 figures with no calculation stated, so nothing to recompute  (--verbose to list)
                 whether the text is true, or its sources say what it claims: never checked
@@ -171,9 +171,14 @@ titles, identifiers and addresses it cites. `--offline` looks nothing up.
 - **WRONG** holds verified findings only. The failure patterns are: arithmetic drift,
   percentage base error, total mismatch, unit mismatch, invalid ISBN, fabricated
   citation, mismatched citation and dead link.
+- **LOOKUP FAILED** means no usable answer came back: a timeout, no network, or a wifi
+  login page answering instead. It says nothing about the source, and a rerun may
+  resolve it.
+- **NOT FOUND** means the service answered, but its search did not turn the source up. It
+  misses real papers too, so this is not proof that the source is invented.
 - **NOT CHECKED** is printed on every run, clean or not, with a reason for each item.
-  If a lookup timed out, it says a rerun may resolve it. If a journal is too large to
-  see a whole volume of, it says the page check was not attempted.
+  When doomdiff declines a claim but had a candidate, it shows it: `closest reading: 3 +
+  4 + 5 = 12`. That is not a verdict; you decide.
 - **CLEAN** is a count.
 
 "Fabricated" needs proof: an identifier its own registry doesn't have, or cited pages
@@ -437,12 +442,14 @@ so, except where a limit below says it doesn't.
   type checker or the tests. Run them after an undo. Every report with an undo says so.
 - **`doomdiff text` reads patterns, not meaning.** It does not read sums with
   brackets, powers or fractions, numbers written as words, or anything inside code. It
-  says so when it meets one, except for numbers in words. A total stated in words ("3
-  calls, 4 and 2, for a total of 10") is called wrong only when nothing else could
-  explain it, such as a product or a figure from an earlier sentence. The evidence for that
-  check is uneven: on real documents it has been shown to decline readily when unsure,
-  but it has judged very few real wrong totals, so check the sum yourself when it calls
-  one wrong. A name and a year alone are
+  says so when it meets one, except for numbers in words. A total or mean stated in words ("3
+  calls, 4 and 2, for a total of 10", "the mean of 12, 18 and 24 is 20") is called wrong
+  only when the figures are a plain list and nothing else could explain it, such as a
+  product, a weighted average or a figure from an earlier sentence. The evidence for that
+  check is uneven: across 40,000 real paragraphs it accused no correct one, but it found
+  only a handful of such sentences and could judge two, so check the sum yourself when
+  it calls one wrong. Forms that never turned up in a real document, such as "12, 18 and
+  24 ms, a mean of 20", are never called wrong: the report shows the closest reading. A name and a year alone are
   never treated as a citation.
 - **Aliases from bundler config are not read.** That means aliases set only in Vite,
   webpack or Babel. An import through one that ends in a removed file's name is
@@ -641,6 +648,7 @@ built yet:
 
 ```
 npm test                       # node --test, no dependencies
+npm run test:offline           # the same with the network cut off; fails if anything reaches out
 node test/bench.js 3000 11     # timing on a generated repo
 node test/fixture.js           # build the trap repo in a temp dir and print its path
 DOOMDIFF_DEBUG=1               # set this to get the stack trace with an error

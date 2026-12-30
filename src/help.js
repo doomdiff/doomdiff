@@ -10,8 +10,10 @@ usage
 
 doomdiff text
   Checks the figures and citations in a markdown or plain text document. Reads
-  piped text when no file is given. Three sections: WRONG, with the failure
-  pattern of each finding; NOT CHECKED, printed on every run; CLEAN, a count.
+  piped text when no file is given. Sections: WRONG, with the failure pattern
+  of each finding; LOOKUP FAILED, no usable answer came back; NOT FOUND, the
+  service answered but its search did not turn it up; NOT CHECKED, printed on every
+  run; CLEAN, a count.
   Exit codes as below.
   --offline       look nothing up; every citation goes to NOT CHECKED
   --verbose, -v   list everything that is otherwise only counted

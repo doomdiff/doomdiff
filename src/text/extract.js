@@ -182,7 +182,7 @@ function extract(source) {
   citations(text, work, markdownLinks, add, skip);
   const tableSpans = tables(work, starts, add, skip);
   const listSpans = listTotals(work, starts, add);
-  const totalSpans = statedTotals(text, work, add, skip);
+  const totalSpans = statedInWords(text, work, add);
   const taken = items.filter((i) => i.kind === 'citation').map((i) => [i.start, i.end]);
   const figures = arithmetic(work, add, skip, [...tableSpans, ...listSpans, ...totalSpans, ...taken])
     .map(([start, end]) => ({ line: lineOf(start), start, end, quote: around(text, start, end) }));
@@ -635,55 +635,143 @@ function parseEntry(raw) {
   return null;
 }
 
-// --- totals stated in words ---------------------------------------------------
+// --- totals and means stated in words -----------------------------------------
 // "The base takes 3 calls, the diff takes 4, and scope adds 2, for a total of 10."
+// "The runs took 12, 18 and 24 ms, a mean of 20."
 // Only a plain list counts: one figure in each part, the same kind of thing
-// throughout, and no word that could mean anything but adding. Anything else that
-// states a total is listed as not read. `earlier` holds the figures before the
-// sentence in its paragraph, which the total may include.
+// throughout, and no word that could mean anything but listing them. When the list is
+// not that plain, the claim is still kept, with the reason in `doubt`, so the report
+// can show the closest reading without accusing anyone. `earlier` holds the figures
+// before the sentence in its paragraph, which the total may include.
 
-const TOTAL_WORDS = String.raw`(?:(?:,\s*)?(?:for|with|giving|making|bringing\s+(?:it|us|that|the\s+total)\s+to|which\s+(?:is|makes|gives)|so\s+that(?:['’]s|\s+is|\s+makes))\s+(?:a|the)\s+(?:combined\s+|grand\s+|overall\s+)?total\s+of|,\s*(?:(?:which\s+)?(?:totall?ing|totals|adding\s+up\s+to|adds\s+up\s+to|comes\s+to)|so\s+the\s+total\s+(?:is|comes\s+to)))`;
 const NUMBER_WORD = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|dozens?|couple|few|several|some|another|rest|remaining|remainder|both|single)\b/i;
 const NOT_ADDING = /\b(?:minus|less|fewer|remov\w*|delet\w*|sav(?:e|es|ed|ing)|drop\w*|cut\w*|reduc\w*|subtract\w*|exclud\w*|except|without|los[et]\w*|refund\w*|discount\w*|off|return\w*|cancel\w*|each|every|per|times|twice|double\w*|triple\w*|half|average\w*|includ\w*|of which|from|to|between|about|around|roughly|approximately|nearly|almost|over|under|more|most|least|beyond|besides|apart|aside|addition|also|along|together|extra|other|already|again|if|or|not)\b/i;
+const NOT_A_PLAIN_MEAN = /\b(?:weighted|pooled|adjusted|trimmed|geometric|harmonic|moving|rolling|running|median|mode|means?|averages?|overall|typical|usual|expected|target|national|previous|last|sd|se|p|n)\b/i;
+// Figures that name things rather than count them: "phases 1, 2 and 3".
+const LABELS = /\b(?:grades?|class(?:es)?|groups?|phases?|days?|weeks?|months?|quarters?|years?|rounds?|steps?|levels?|sections?|chapters?|versions?|runs?|trials?|tests?|questions?|items?|options?|rows?|columns?|lines?|pages?|figures?|tables?|equations?|rooms?|campus(?:es)?|ages?|aged|nos?\.?|numbers?|batch(?:es)?|lots?|sites?|ports?|units?|routes?|types?|stages?|games?|episodes?|seasons?|parts?|sizes?|series|studies|study|experiments?|articles?|rules?|clauses?|hypothes[ie]s|objectives?|tasks?|tickets?|issues?|patch(?:es)?|layers?|channels?|zones?|wards?|blocks?|floors?|teams?|players?|users?|customers?|participants?|subjects?|patients?)(?:\s+of)?\s*$/i;
 
-function statedTotals(text, work, add, skip) {
+// No pattern may start with open-ended space: a code block is blanked to spaces before
+// this runs, and every one of them would be a new place to start.
+const SEP = String.raw`(?:[,;(]|(?<!\s)\s{1,9}[–—-])\s*`;
+// Within one sentence, which may be wrapped over several lines.
+const CHAR = String.raw`(?:[^.;:!?()\n]|\.(?=\d)|\n(?!\s*(?:\n|[-*+]\s|\d+[.)]\s)))`;
+const HEAD = String.raw`(?:combined\s+|grand\s+|overall\s+)?`;
+const RESULT = String.raw`\s*(?<n>${QTY})(?<unit>${UNIT})`;
+// Each of these was run over 40,000 real paragraphs before it was kept. Looser ones
+// ("total 9", "average 9", "The total was 9.") matched only code and logs, and are out.
+// NOT_MET: no real sentence of that form turned up in them, so it has only been shown
+// not to misfire. Those never call anything wrong; they show the closest reading.
+const MET = true;
+const NOT_MET = false;
+// where: is the list before the words, inside them, or after them?
+const STATED = [
+  [MET, 'total', 'before', String.raw`(?:(?:,\s*)?(?:for|with|giving|making|bringing\s+(?:it|us|that|the\s+total)\s+to|which\s+(?:is|makes|gives)|so\s+that(?:['’]s|\s+is|\s+makes))\s+(?:a|the)\s+${HEAD}total\s+of|,\s*(?:(?:which\s+)?(?:totall?ing|totals|adding\s+up\s+to|adds\s+up\s+to|comes\s+to)|so\s+the\s+total\s+(?:is|comes\s+to)))\s${RESULT}`],
+  [NOT_MET, 'total', 'before', String.raw`${SEP}(?:or\s+|that(?:['’]s|\s+is)\s+)?a\s+${HEAD}total\s+of\s${RESULT}`],
+  [MET, 'total', 'before', String.raw`${SEP}(?:or|so|making|giving|for|that(?:['’]s|\s+is)|which\s+(?:is|makes))?${RESULT}(?:\s+[a-z]+)?\s+(?:in\s+total|altogether|in\s+all)\b`],
+  [NOT_MET, 'total', 'before', String.raw`\b(?:add\s+up\s+to|adds\s+up\s+to|added\s+up\s+to|sum\s+to|sums\s+to)\s${RESULT}`],
+  [MET, 'total', 'inside', String.raw`\b(?:sum|total)\s+of\s+(?<list>${CHAR}{0,80}?\d${CHAR}{0,300}?)\s*,?\s*(?:is|was|equals|=|comes\s+to|gives)\s${RESULT}`],
+  [NOT_MET, 'total', 'after', String.raw`\btotal\s+of${RESULT}(?:\s+[a-z-]+){0,4}\s*[(:]\s*(?<list>(?!\s*\()${CHAR}{0,80}?\d${CHAR}{0,300}?)(?=\)|[.;!?](?:\s|$)|\n\s*\n|$)`],
+  [NOT_MET, 'mean', 'before', String.raw`(?:${SEP}(?:(?:or|with|for|giving|making|which\s+(?:is|gives)|that(?:['’]s|\s+is))\s+)?|\b(?:with|for|giving)\s+)(?:a|an|the)\s+(?:mean|average)\s+of\s${RESULT}`],
+  [NOT_MET, 'mean', 'before', String.raw`${SEP}(?:which\s+)?averag(?:ing|es|ed)\s+(?:out\s+)?(?:at\s+|to\s+)?${RESULT}`],
+  [NOT_MET, 'mean', 'before', String.raw`[(]\s*(?:mean|average|avg\.?)\s*[:=]?${RESULT}\s*\)`],
+  [NOT_MET, 'mean', 'before', String.raw`${SEP}(?:or|so)?${RESULT}(?:\s+[a-z]+)?\s+on\s+average\b`],
+  [MET, 'mean', 'inside', String.raw`\b(?:mean|average)\s+of\s+(?:the\s+)?(?:(?:numbers|values|figures|scores)\s+)?(?<list>${CHAR}{0,80}?\d${CHAR}{0,300}?)\s*,?\s*(?:is|was|equals|=|comes\s+to)\s${RESULT}`],
+  [NOT_MET, 'mean', 'after', String.raw`\b(?:mean|average|averaging)\s+(?:of\s+)?${RESULT}(?:\s+[a-z-]+){0,4}\s*[(:]\s*(?<list>(?!\s*\()${CHAR}{0,80}?\d${CHAR}{0,300}?)(?=\)|[.;!?](?:\s|$)|\n\s*\n|$)`],
+].map(([met, what, where, re], i) => ({ met, what, where, first: i === 0, re: new RegExp(re, 'gid') }));
+
+const IS_YEAR = new RegExp(`^${YEAR}$`);
+const ONE_FIGURE = new RegExp(String.raw`^(?:[^\d$€£]*[\s(])?(${QTY})(?=$|[\s).])([^\d]*)$`);
+const ANY_FIGURE = new RegExp(String.raw`(?<![\w.,])${QTY}(?![\w])`, 'g');
+const stem = (w) => w.toLowerCase().replace(/ies$/, 'y').replace(/s$/, '');
+const JOINING = 'in|for|on|at|by|of|with|when|while|as|is|are|was|were|the|a|an|that|which|ran|run|runs|went|go|goes|failed|passed|and|but|so|across|overall|today|now|then|per|this|these|here|respectively';
+const NOUNS = new RegExp(String.raw`^\s*((?:(?!(?:${JOINING})\b)[A-Za-z][\w-]*[ \t\n]*){1,3})`, 'i');
+const nounsAfter = (s) => (NOUNS.exec(s) || ['', ''])[1].trim().split(/\s+/).filter(Boolean).map(stem);
+
+// "a mean of 71 for the season", "a mean of 48 was seen": it may not be about the list.
+const goesOn = (after, skipNoun) => !(skipNoun ? /^\s*[A-Za-z][\w-]*(?:\s+[A-Za-z][\w-]*)?\s*(?:[^\w\s]|\n\s*\n|$)/ : /^\s*(?:[^\w\s]|\n\s*\n|$)/).test(after);
+
+// The figures of a plain list, or null when it is not one.
+function readList(list, named = false) {
+  const parts = list.split(/[;]|,(?!\d)|\b(?:and|plus)\b/).map((s) => s.trim()).filter(Boolean);
+  while (parts.length && !/\d/.test(parts[0])) parts.shift(); // "In the default run, ..."
+  if (parts.length < 2) return null;
+  const operands = [];
+  let kind = null; // the words after the first figure that has any: "git calls"
+  for (const p of parts) {
+    const q = ONE_FIGURE.exec(p);
+    const n = q && parseQty(q[1]);
+    if (!n || (!n.currency && !n.scale && !n.percent && IS_YEAR.test(n.value))) return null;
+    if (LABELS.test(p.slice(0, p.length - q[1].length - q[2].length))) return null;
+    const words = nounsAfter(q[2]);
+    if (words.length) { if (!kind) kind = words; else if (!words.some((w) => kind.includes(w))) return null; }
+    operands.push(n);
+  }
+  if (operands.some((n) => n.percent !== operands[0].percent)) return null;
+  if (operands.some((n) => n.scale !== operands[0].scale)) return null; // "3, 5 and 9 million"
+  // 1, 2, 3: far more often names than amounts.
+  if (!named && !kind && operands.every((n, i) => !n.currency && !n.percent && !n.scale && /^\d+$/.test(n.value) && (!i || Number(n.value) === Number(operands[i - 1].value) + 1))) return null;
+  return { operands, kind };
+}
+
+function statedInWords(text, work, add) {
   const spans = [];
   const clean = work.replace(/\*\*|__/g, '  ');
-  const re = new RegExp(String.raw`${TOTAL_WORDS}\s+(${QTY})(${UNIT})`, 'gi');
-  for (const m of clean.matchAll(re)) {
-    // The sentence, and the paragraph before it.
-    const para = Math.max(clean.lastIndexOf('\n\n', m.index) + 1, m.index - 2000, 0);
-    const before = clean.slice(para, m.index);
-    let from = para;
-    for (const b of before.matchAll(/[.!?:]\s+|\n(?=\s*(?:[-*+]|\d+[.)])\s)/g)) from = para + b.index + b[0].length;
-    const lead = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?["“'(]*/.exec(clean.slice(from, m.index))[0].length;
-    from += lead;
-    const list = clean.slice(from, m.index);
-    const end = m.index + m[0].length - (resultUnit(m[2], []) ? 0 : m[2].length);
-    const rest = /^[^.!?\n]*/.exec(clean.slice(end))[0];
-    const unsure = () => skip('states a total, but doomdiff cannot be sure what adds up to it', from, end);
-    const tokens = (s) => s.match(/\d+(?:[.,]\d+)*/g) || [];
-    if (!tokens(list).length) continue; // "a total of 10 files": nothing to add up
-    // A number hidden in a link, code or an address was blanked: the list is not whole.
-    if (tokens(text.slice(from, m.index)).length !== tokens(list).length) { unsure(); continue; }
-    if (/[=%|×÷*/^+~≈<>]/.test(list) || NUMBER_WORD.test(before) || NOT_ADDING.test(list) || /\d/.test(rest) || NUMBER_WORD.test(rest) || /\b(?:includ|plus|with|count)/i.test(rest)) { unsure(); continue; }
-    const parts = list.split(/[;]|,(?!\d)|\b(?:and|plus)\b/).map((s) => s.trim()).filter(Boolean);
-    while (parts.length && !/\d/.test(parts[0])) parts.shift(); // "In the default run, ..."
-    const operands = [];
-    let kind = null; // the words after the first figure that has any: "git calls"
-    let good = parts.length >= 2;
-    for (const p of parts) {
-      const q = new RegExp(String.raw`^(?:[^\d$€£]*[\s(])?(${QTY})(?=$|[\s).])([^\d]*)$`).exec(p);
-      const n = q && parseQty(q[1]);
-      if (!n || n.percent || (!n.currency && !n.scale && new RegExp(`^${YEAR}$`).test(n.value))) { good = false; break; }
-      const words = (/^\s+((?:(?!(?:in|for|on|at|by|of|with|when|while|as|is|are|was|were|the|a|an|that|which|ran|run|runs|went|go|goes|failed|passed)\b)[A-Za-z][\w-]*\s*){1,3})/i.exec(q[2]) || ['', ''])[1].toLowerCase().trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/s$/, ''));
-      if (words.length) { if (!kind) kind = words; else if (!words.some((w) => kind.includes(w))) { good = false; break; } }
-      operands.push(n);
+  const tokens = (s) => s.match(/\d+(?:[.,]\d+)*/g) || [];
+  const found = new Set();
+  for (const { met, what, where, first, re } of STATED) {
+    for (const m of clean.matchAll(re)) {
+      const at = m.indices.groups;
+      const inOrAfter = where !== 'before';
+      // The paragraph so far, and the sentence.
+      const para = Math.max(clean.lastIndexOf('\n\n', m.index) + 1, m.index - 2000, 0);
+      const before = clean.slice(para, m.index);
+      let from = para;
+      for (const b of before.matchAll(/[.!?:]\s+|\n(?=\s*(?:[-*+]|\d+[.)])\s)/g)) from = para + b.index + b[0].length;
+      from += /^\s*(?:(?:[-*+]|\d+[.)])\s+)?["“'(]*/.exec(clean.slice(from, m.index))[0].length;
+      const [a, b] = inOrAfter ? at.list : [from, m.index];
+      const unit = resultUnit(m.groups.unit, []);
+      const resultEnd = at.n[1] + (unit ? m.groups.unit.length : 0);
+      const start = inOrAfter ? m.index : from;
+      const end = where === 'after' ? b : /\b(?:total|altogether|all|average)$/i.test(m[0]) ? m.index + m[0].length : resultEnd;
+      const list = clean.slice(a, b);
+      if (tokens(list).length < (first ? 1 : 2)) continue; // "a total of 10 files", "an average of 20": nothing to work it out from
+      if (found.has(at.n[0])) continue; // already read by an earlier pattern
+      // Code, settings and written-out sums are read elsewhere, or listed as bare figures.
+      if (!first && /[=<>{}[\]_+]/.test(list)) continue;
+      const after = clean.slice(Math.max(end, resultEnd), Math.max(end, resultEnd) + 400);
+      const rest = /^(?:[^.!?\n]|\n(?!\s*\n))*/.exec(after)[0];
+      const clause = rest.split(/[,;(]/)[0];
+      const result = parseQty(m.groups.n);
+      if (!result) continue;
+      const plain = readList(list, where === 'inside');
+      // "24 rooms, with a total of 150 beds": the result counts something else.
+      const noun = nounsAfter(clean.slice(at.n[1], at.n[1] + 120));
+      const about = new Set((clean.slice(from, a) + list).split(/[^A-Za-z]+/).map(stem));
+      const hidden = tokens(text.slice(a, b)).length !== tokens(list).length; // in a link, code or an address
+      // "Three runs took 12, 18 and 24 ms": the word only counts the figures.
+      const counted = plain && ['', '', 'two|both', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][plain.operands.length];
+      const uncounted = (inOrAfter ? list : before).replace(counted ? new RegExp(`\\b(?:${counted})\\b(?!(?:\\s+[a-z]+){1,3}\\s+of\\s+[$€£]?\\d)`, 'i') : /$^/, '');
+      const near = inOrAfter ? clean.slice(from, m.index) : before;
+      const doubt = hidden || !plain || result.percent !== plain.operands[0].percent || (what === 'total' && result.percent)
+        || (noun.length > 0 && !noun.some((w) => about.has(w)))
+        || /[=%|×÷*/^+~≈<>°]/.test(what === 'mean' ? list.replace(/%/g, '') : list) || NUMBER_WORD.test(uncounted) || NOT_ADDING.test(list)
+        || (what === 'mean' && (NOT_A_PLAIN_MEAN.test(list) || NOT_A_PLAIN_MEAN.test(near.split(/[.!?]\s|[,;:]/).pop().slice(-40)) || NOT_A_PLAIN_MEAN.test(clause) || /\b(?:weight\w*|pooled|adjusted|trimmed|geometric|harmonic)\b/i.test(rest)))
+        || (!first && where !== 'after' && goesOn(after, noun.length > 0 && end === resultEnd && !unit)) || /^\s*(?:[a-z]+\s+)?an?\s/i.test(rest)
+        || /\d/.test(rest) || NUMBER_WORD.test(clause) || /\b(?:includ|plus|with|count|per|each|every)/i.test(rest);
+      found.add(at.n[0]);
+      // For a doubtful list, the first figure of each part: "100 from grade 7, 110 from
+      // grade 8". `weak`: that is a guess, only worth showing if it gives the result.
+      let operands = plain && plain.operands; let weak = false; let every = null;
+      if (!plain) {
+        const figures = list.split(/[;]|,(?!\d)|\b(?:and|plus)\b/).map((p) => { const q = p.match(ANY_FIGURE) || []; if (q.length > 1 || (q[0] && LABELS.test(p.slice(0, p.indexOf(q[0]))))) weak = true; return parseQty(q[0] || ''); });
+        const flat = (list.match(ANY_FIGURE) || []).map((q) => parseQty(q));
+        if (weak && flat.length > 1 && flat.length <= 4) every = flat;
+        operands = figures.filter((q) => q && !IS_YEAR.test(q.value));
+      }
+      add(what === 'mean' ? 'statedMean' : 'statedTotal', start, end, { operands, result, ...(met ? {} : { unproven: true }), earlier: tokens(clean.slice(para, inOrAfter ? m.index : from)).map((t) => t.replace(/,/g, '')),
+        ...(doubt ? { doubt: true, weak, every, partial: hidden || NUMBER_WORD.test(list) } : {}) });
+      if (!doubt) spans.push([start, end]);
     }
-    const result = parseQty(m[1]);
-    if (!good || !result || result.percent) { unsure(); continue; }
-    add('statedTotal', from, end, { operands, result, earlier: tokens(clean.slice(para, from)).map((t) => t.replace(/,/g, '')) });
-    spans.push([from, end]);
   }
   return spans;
 }
