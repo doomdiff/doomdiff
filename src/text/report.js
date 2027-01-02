@@ -44,6 +44,12 @@ async function checkText(source, options = {}) {
 }
 
 const lineList = (xs) => { const u = [...new Set(xs.map((x) => x.line))]; return `line${u.length === 1 ? '' : 's'} ${u.slice(0, 8).join(', ')}${u.length > 8 ? ', …' : ''}`; };
+// A citation is printed whole: the reader has to compare it with a real paper, and the
+// word that differs can be the last one. Past any normal length the middle goes, never
+// the title's end or a DOI.
+const WHOLE = 500;
+const isCitation = (n) => /citation|dead link/.test(n.label || '');
+const middle = (s) => (s.length > WHOLE ? `${s.slice(0, WHOLE - 200)} … ${s.slice(-200)}` : s);
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 // Counts and nouns only, like the code report.
@@ -69,7 +75,7 @@ function renderReport(r, { name = 'stdin', color = false, verbose = false } = {}
     const rows = [];
     for (const f of r.wrong) {
       rows.push(`${c.red(f.label)}  ${c.dim(`line ${f.line}`)}`);
-      rows.push(`  ${clip(f.quote, verbose ? Infinity : 160)}`);
+      rows.push(`  ${isCitation(f) && !verbose ? middle(f.quote) : clip(f.quote, verbose ? Infinity : 160)}`);
       rows.push(`  ${c.dim('stated  ')}  ${f.stated}`);
       rows.push(`  ${c.dim('correct ')}  ${f.correct}`);
       if (f.why) rows.push(`  ${c.dim('why     ')}  ${f.why}`);
@@ -87,9 +93,10 @@ function renderReport(r, { name = 'stdin', color = false, verbose = false } = {}
       if (ROLLED_UP[reason] && !verbose) { rolled.push(`${ROLLED_UP[reason](list.length)}  ${c.dim(reason === FIGURE ? '(--verbose to list)' : lineList(list))}`); continue; }
       rows.push(`${reason}`);
       for (const n of verbose ? list : list.slice(0, SHOWN)) {
-        rows.push(`  ${c.dim(`line ${n.line}`)}  ${clip(n.quote, verbose ? Infinity : 110)}`);
+        rows.push(`  ${c.dim(`line ${n.line}`)}  ${isCitation(n) && !verbose ? middle(n.quote) : clip(n.quote, verbose ? Infinity : 110)}`);
         if (n.closest) rows.push(`    ${c.dim(`closest reading: ${clip(n.closest, verbose ? Infinity : 150)}`)}`);
-        if (n.got) rows.push(`    ${c.dim(`closest: ${clip(n.got, verbose ? Infinity : 150)}`)}`);
+        if (n.got) rows.push(`    ${c.dim(`closest: ${n.got}`)}`);
+        if (n.differs) rows.push(`    differs: ${n.differs}`);
       }
       if (!verbose && list.length > SHOWN) rows.push(c.dim(`  + ${list.length - SHOWN} more  (--verbose to list)`));
     }

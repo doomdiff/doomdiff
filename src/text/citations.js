@@ -23,6 +23,8 @@ const pkg = require('../../package.json');
 const TIMEOUT = 6000;
 const SEARCH_TIMEOUT = 12000; // Crossref searches and lists are much slower than single records
 const IN_FLIGHT = 5;
+const RETRY_WAIT = 2000; // after a 429, when the service does not say how long
+const RETRY_MAX = 10000; // and the longest it is waited for when it does
 
 // What each service asks of anonymous callers. Crossref states its limits in its
 // response headers: one request at a time, 5 a second for a DOI, 1 a second for a
@@ -52,7 +54,7 @@ function openCache(dir = null) {
   };
 }
 
-function lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps }) {
+function lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps, retryWait = RETRY_WAIT }) {
   const stats = { requests: 0, cached: 0, networkErrors: 0, answered: 0, unreadable: 0 };
   const running = new Map(); // the same address asked for twice at once
   let free = inFlight;
@@ -86,7 +88,7 @@ function lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps }) {
       if (wantBody) body = await r.text();
       else if (r.body && r.body.cancel) await r.body.cancel().catch(() => {});
       stats.answered++;
-      return { status: r.status, body, url: r.url || url };
+      return { status: r.status, body, url: r.url || url, ...(r.status === 429 ? { retryAfter: Number(r.headers.get('retry-after')) * 1000 || 0 } : {}) };
     } catch (e) {
       if (stop.signal.aborted) return { error: 'timeout' };
       return { error: 'network', code: (e.cause && e.cause.code) || e.code || e.name };
@@ -98,6 +100,18 @@ function lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps }) {
   // `reads` says whether a body is the service's own answer. A 200 is not enough: the
   // login page of a hotel's wifi answers every address with one, and taking it for
   // "no such record" would call a real paper invented.
+  // "Too many requests": wait as long as the service asks, within reason, and try once
+  // more. A host that refuses again is not waited for that long a second time.
+  const refusing = new Set();
+  async function again(r, url, retry) {
+    const host = new URL(url).hostname;
+    const wait = refusing.has(host) ? retryWait : Math.max(retryWait, Math.min(r.retryAfter, RETRY_MAX));
+    await new Promise((ok) => setTimeout(ok, wait));
+    const next = await retry();
+    if (next.status === 429) refusing.add(host);
+    return next;
+  }
+
   async function get(url, { accept = 'application/json', body = true, slow = false, reads = null } = {}) {
     const limit = slow ? searchTimeout : timeout;
     const hit = cache.get(url);
@@ -108,7 +122,8 @@ function lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps }) {
       await enter();
       try {
         let r = await once(url, accept, body, limit);
-        if (r.error === 'network') r = await once(url, accept, body, limit); // one retry, for network errors only
+        if (r.error === 'network') r = await once(url, accept, body, limit); // one retry, for network errors
+        else if (r.status === 429) r = await again(r, url, () => once(url, accept, body, limit)); // and for being refused
         if (r.error === 'network') stats.networkErrors++;
         if (!r.error && reads && r.status < 400 && !reads(r)) { r = { error: 'unreadable', status: r.status }; stats.answered--; stats.unreadable++; }
         if (!r.error && (r.status < 400 || r.status === 404 || r.status === 410)) cache.set(url, r);
@@ -127,7 +142,7 @@ const json = (r) => { try { return JSON.parse(r.body); } catch { return null; } 
 // A verdict that could change on a rerun always says so. "Could not be reached" and
 // "not found" are different facts: the first says nothing about the source.
 const TIMED_OUT = 'lookup timed out, rerun may resolve this';
-const failed = (r, who) => (r.error === 'timeout' ? `${TIMED_OUT} (${who} did not answer)` : r.error === 'unreadable' ? `${who} could not be reached: something else answered in its place, such as a wifi login page, rerun may resolve this` : r.error ? `${who} could not be reached, rerun may resolve this` : `${who} answered with an error (${r.status}), rerun may resolve this`);
+const failed = (r, who) => (r.error === 'timeout' ? `${TIMED_OUT} (${who} did not answer)` : r.error === 'unreadable' ? `${who} could not be reached: something else answered in its place, such as a wifi login page, rerun may resolve this` : r.error ? `${who} could not be reached, rerun may resolve this` : r.status === 429 ? `${who} refused, twice, because of too many requests (429), rerun may resolve this` : `${who} answered with an error (${r.status}), rerun may resolve this`);
 const FAILED = { lookup: 'failed' };
 const NOT_FOUND = { lookup: 'not found' };
 const canChange = (why) => /rerun may resolve this/.test(why || '');
@@ -395,6 +410,59 @@ const DIFFERENT = 0.5; // less than this: a different one. Between: not decided.
 const round = (n) => (n === null ? null : Math.round(n * 100) / 100);
 const describe = (r) => `"${r.title}"${r.authors.length ? `, ${r.authors.slice(0, 3).join(', ')}${r.authors.length > 3 ? ' and others' : ''}` : ''}${r.year ? `, ${r.year}` : ''}${r.where ? `, ${r.where}` : ''}`;
 
+// --- what to show for a near miss. None of this decides anything ---------------
+
+// The result nearest to the citation by title, authors and year together. Null when none
+// shares an author or has this title: an unrelated paper beside a citation reads as
+// evidence against it.
+function closestOf(ranked) {
+  const score = ({ like }) => (like.title || 0) + 0.5 * (like.authors || 0) + 0.25 * (like.yearsApart === null ? 0 : Math.max(0, 1 - like.yearsApart / 10));
+  return ranked.filter(({ like }) => like.title >= SAME || (like.title >= 0.4 && like.authors > 0)).sort((a, b) => score(b) - score(a))[0] || null;
+}
+
+// The parts of two titles that do not match, as written, in order: [[cited, real], ...].
+function titleChanges(cited, real) {
+  const texts = [plain(cited), plain(real)];
+  const [A, B] = texts.map((s) => [...s.matchAll(/[\p{L}\p{N}\uFFFD]+(?:['’.-][\p{L}\p{N}]+)*/gu)].filter((m) => !FILLER.has(fold(m[0]))));
+  const [a, b] = [A, B].map((x) => x.map((m) => words(digits(fold(m[0]))).join('')));
+  const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = sameWord(a[i], b[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = [];
+  let gap = [[], []];
+  const close = () => {
+    const same = (g) => fold(g.map((m) => m[0]).join('')).replace(/[^\p{L}\p{N}]/gu, '');
+    if (same(gap[0]) !== same(gap[1])) out.push(gap.map((g, k) => (g.length ? texts[k].slice(g[0].index, g[g.length - 1].index + g[g.length - 1][0].length) : '')));
+    gap = [[], []];
+  };
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (i < a.length && j < b.length && sameWord(a[i], b[j])) { close(); i++; j++; } else if (j >= b.length || (i < a.length && L[i + 1][j] >= L[i][j + 1])) gap[0].push(A[i++]);
+    else gap[1].push(B[j++]);
+  }
+  close();
+  return out;
+}
+
+// 'title ("psychology", not "psychiatry"); year (2011, not 2016)', or null.
+function differences(claim, record) {
+  const out = [];
+  if (claim.title) {
+    const [short, full] = [record.title, record.fullTitle].map((t) => titleChanges(claim.title, t));
+    const changes = full.length <= short.length ? full : short;
+    const said = changes.map(([x, y]) => (x && y ? `"${x}", not "${y}"` : x ? `"${x}" is not in it` : `leaves out "${y}"`));
+    if (said.length) out.push(`title (${said.join('; ')})`);
+  }
+  if (claim.authors) {
+    const { missing } = authorOverlap(claim.authors, record.authors, record.given);
+    const cited = surnames(claim.authors);
+    const uncited = record.authors.filter((r) => authorOverlap(r, cited).missing.length);
+    const few = (xs) => `"${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ` and ${xs.length - 3} more` : ''}"`;
+    if (!record.authors.length) out.push('author (its record names none)');
+    else if (missing.length) out.push(`author (${few(missing)}${uncited.length ? `, not ${few(uncited)}` : ' is not on it'})`);
+  }
+  if (claim.year && record.years.length && !record.years.includes(claim.year)) out.push(`year (${claim.year}, not ${record.years.reduce((a, b) => (Math.abs(b - claim.year) < Math.abs(a - claim.year) ? b : a))})`);
+  return out.length ? out.join('; ') : null;
+}
+
 // Does the record an identifier points at match what the document says about it?
 function judge(claim, record) {
   const like = compare(claim, record);
@@ -432,13 +500,13 @@ function isPrivate(url) {
 /**
  * @param extracted what extract() returned
  * @returns findings {label, line, quote, stated, correct, why, scores?}[],
- *   checked {line, quote, got, scores?}[], notChecked {reason, label?, line, quote, got?, scores?, lookup?}[],
+ *   checked {line, quote, got, scores?}[], notChecked {reason, label?, line, quote, got?, differs?, scores?, lookup?}[],
  *   inText: in-text citations answered by their reference,
  *   network {requests, cached, unreachable, offline}
  */
-async function checkCitations(extracted, { offline = false, fetch = globalThis.fetch, cache = openCache(), timeout = TIMEOUT, searchTimeout = SEARCH_TIMEOUT, inFlight = IN_FLIGHT, gaps = GAP } = {}) {
+async function checkCitations(extracted, { offline = false, fetch = globalThis.fetch, cache = openCache(), timeout = TIMEOUT, searchTimeout = SEARCH_TIMEOUT, inFlight = IN_FLIGHT, gaps = GAP, retryWait = RETRY_WAIT } = {}) {
   const findings = []; const checked = []; const notChecked = [];
-  const net = lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps });
+  const net = lookups({ fetch, cache, timeout, searchTimeout, inFlight, gaps, retryWait });
   const items = extracted.items;
   const cites = items.filter((i) => i.kind === 'citation');
   const refs = cites.filter((c) => c.form === 'reference');
@@ -474,6 +542,9 @@ async function checkCitations(extracted, { offline = false, fetch = globalThis.f
   const find = (job, label, stated, correct, why, scores) => findings.push({ label, ...at(job.item), stated, correct, why, ...(scores ? { scores } : {}) });
   const pass = (job, got, scores) => checked.push({ ...at(job.item), got, ...(scores ? { scores } : {}) });
 
+  const differ = (job, record) => { const d = differences(job.claim, record); return d ? { differs: d } : {}; };
+  const evidence = (job, x) => ({ got: `${describe(x.record)}, DOI ${x.record.doi}`, ...differ(job, x.record), scores: { title: round(x.like.title), authors: round(x.like.authors), yearsApart: x.like.yearsApart } });
+
   // Is the claimed work real under another identifier, or with none given?
   async function search(job) {
     const r = await byTitle(net, job.claim);
@@ -482,7 +553,8 @@ async function checkCitations(extracted, { offline = false, fetch = globalThis.f
     // A similar title by the same author in the same year: probably this paper,
     // cited loosely. Never a reason to accuse.
     const near = r.ranked.find((x) => x.like.agree && x.like.title >= 0.4);
-    return { good: good || null, near: near || null, best: r.ranked[0] || null };
+    // `best` decides, by title alone, as it always has. `shown` is only for the reader.
+    return { good: good || null, near: near || null, best: r.ranked[0] || null, shown: closestOf(r.ranked.filter(near ? (x) => x.like.agree : r.ranked[0] && r.ranked[0].like.title >= SAME ? (x) => x.like.title >= SAME : () => true)) };
   }
 
   async function run(job) {
@@ -501,7 +573,7 @@ async function checkCitations(extracted, { offline = false, fetch = globalThis.f
       if (!r.record) return cannot(job, r.unknown, canChange(r.unknown) ? FAILED : {});
       const v = judge(job.claim, r.record);
       if (v.verdict === 'match') return pass(job, v.got, v.scores);
-      if (v.verdict === 'unsure') return cannot(job, `${named}: ${v.why}`, { got: v.got, scores: v.scores });
+      if (v.verdict === 'unsure') return cannot(job, `${named}: ${v.why}`, { got: v.got, ...differ(job, r.record), scores: v.scores });
       const s = v.scores.title !== null && v.scores.title < DIFFERENT ? await search(job) : {};
       return find(job, 'mismatched citation', job.claim.title ? `"${job.claim.title}", ${job.claim.authors}` : job.claim.authors, `${named} is ${v.got}`, s.good ? `${v.why}; the cited paper is real, at DOI ${s.good.record.doi}` : s.unknown ? `${v.why}. Whether the cited paper exists elsewhere is not known: ${s.unknown}` : v.why, v.scores);
     }
@@ -511,21 +583,25 @@ async function checkCitations(extracted, { offline = false, fetch = globalThis.f
       if (s.unknown) return cannot(job, s.unknown, FAILED);
       if (s.good) return pass(job, `${describe(s.good.record)}, DOI ${s.good.record.doi}`, { title: round(s.good.like.title), authors: round(s.good.like.authors), yearsApart: s.good.like.yearsApart });
       const b = s.best;
-      const more = b ? { got: `${describe(b.record)}, DOI ${b.record.doi}`, scores: { title: round(b.like.title), authors: round(b.like.authors), yearsApart: b.like.yearsApart } } : {};
-      if (s.near) return cannot(job, 'Crossref has a similar title by the same author in the same year', { got: `${describe(s.near.record)}, DOI ${s.near.record.doi}`, scores: { title: round(s.near.like.title), authors: round(s.near.like.authors), yearsApart: s.near.like.yearsApart } });
+      const more = s.shown ? evidence(job, s.shown) : {};
+      if (s.near) return cannot(job, 'Crossref has a similar title by the same author in the same year', more);
       const v = job.item.venue;
       if (v && v.volume && v.pages && v.pages[1] > v.pages[0]) {
         const p = await onThosePages(net, job.claim, v);
         const cited = `pages ${v.pages[0]}–${v.pages[1]} of ${v.journal}, volume ${v.volume}`;
-        if (p.here) return cannot(job, `the paper is in that volume, but on page ${p.here.page || '(none given)'}`, { got: `${describe(p.here.record)}, DOI ${p.here.record.doi}` });
+        if (p.here) return cannot(job, `the paper is in that volume, but on page ${p.here.page || '(none given)'}`, { got: `${describe(p.here.record)}, DOI ${p.here.record.doi}`, ...differ(job, p.here.record) });
         if (p.taken) {
-          return find(job, 'fabricated citation', cited, p.taken.map((x) => `"${x.record.title}", ${x.record.authors.slice(0, 2).join(' and ')}${x.record.authors.length > 2 ? ' and others' : ''}, pages ${x.pages[0]}–${x.pages[1]}, DOI ${x.record.doi}`).join('; '), 'those pages belong to other articles, and Crossref\'s search did not find this title and author', more.scores);
+          return find(job, 'fabricated citation', cited, p.taken.map((x) => `"${x.record.title}", ${x.record.authors.slice(0, 2).join(' and ')}${x.record.authors.length > 2 ? ' and others' : ''}, pages ${x.pages[0]}–${x.pages[1]}, DOI ${x.record.doi}`).join('; '), 'those pages belong to other articles, and Crossref\'s search did not find this title and author', b ? { title: round(b.like.title), authors: round(b.like.authors), yearsApart: b.like.yearsApart } : undefined);
         }
         if (p.tooLarge) return cannot(job, `page check not attempted: ${v.journal} publishes too much for doomdiff to see a whole volume. Crossref's title search did not find this paper`, { ...more, ...NOT_FOUND, tooLarge: true });
         if (canChange(p.why)) return cannot(job, `${p.why}. Crossref's search did not find this title and author, and who is on the cited pages is still unknown`, { ...more, ...NOT_FOUND });
         return cannot(job, `Crossref's search did not find this title and author, and its pages could not settle it: ${p.why}`, { ...more, ...NOT_FOUND });
       }
-      if (b && b.like.title >= SAME) return cannot(job, 'Crossref has this title, but with different authors or year', more);
+      if (b && b.like.title >= SAME) {
+        const { like, record } = s.shown;
+        const off = [like.first === false || (like.authors !== null && like.authors < 0.5) ? (record.authors.length > 1 ? 'different authors' : 'a different author') : null, like.yearsApart > 1 ? 'a different year' : null].filter(Boolean);
+        return cannot(job, `Crossref has this title, but with ${off.join(' and ') || 'other details that differ'}`, more);
+      }
       cannot(job, 'no DOI is given, and Crossref\'s search did not find this title. It may be invented, or just not in Crossref', { ...more, ...NOT_FOUND });
     } else if (job.item.kind === 'citation') cannot(job, 'gives no title doomdiff could read, so there is nothing to look up');
 
@@ -570,4 +646,4 @@ async function checkCitations(extracted, { offline = false, fetch = globalThis.f
   return { findings, checked, notChecked, inText, network: { ...net.stats, unreachable, offline } };
 }
 
-module.exports = { checkCitations, openCache, onThosePages, lookups, fromCsl, titleOverlap, compare, authorOverlap, surnames, judge, isPrivate, USER_AGENT };
+module.exports = { checkCitations, openCache, onThosePages, lookups, fromCsl, titleOverlap, compare, authorOverlap, surnames, judge, isPrivate, closestOf, differences, USER_AGENT };

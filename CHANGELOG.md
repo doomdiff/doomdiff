@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3 (2027-01-02)
+
+What is shown beside a citation that nearly matches. None of this changes what is called
+wrong.
+
+- **Fixed: an unrelated paper could be shown as the closest one**, while the real paper by
+  the same authors was left out. The closest is now chosen by title, authors and year
+  together, and if nothing is related, nothing is shown.
+- The report says what differs: `title ("psychology", not "psychiatry"); year (2011, not
+  2016)`.
+- Citations, closest papers and DOIs are no longer cut off.
+- A lookup refused for too many requests (429) is tried once more before it is reported as
+  failed.
+
 ## 0.1.2 (2026-12-30)
 
 - **Fixed: a real paper could be called fabricated behind a wifi login page.** A page that

@@ -17,7 +17,7 @@ WRONG           arithmetic drift  line 47
                   correct   about 49.3
                   why       the mean of the 3 rows of "Total"
                 fabricated citation  line 84
-                  Osei, K. A. (2019). Secondary employment and occupational stress among basic school teachers in Ghana. …
+                  Osei, K. A. (2019). Secondary employment and occupational stress among basic school teachers in Ghana. *African Journal of Teacher Education*, 8(1), 44–61.
                   stated    pages 44–61 of African Journal of Teacher Education, volume 8
                   correct   "Preparing Namibian Student Teachers …", Niipare, pages 25–52; "Prevalence of …", Kuyokwa and others, pages 53–68
                   why       those pages belong to other articles, and Crossref's search did not find this title and author
@@ -180,6 +180,11 @@ titles, identifiers and addresses it cites. `--offline` looks nothing up.
   When doomdiff declines a claim but had a candidate, it shows it: `closest reading: 3 +
   4 + 5 = 12`. That is not a verdict; you decide.
 - **CLEAN** is a count.
+
+A citation that nearly matches a real paper shows that paper and what differs:
+`differs: title ("psychology", not "psychiatry"); year (2011, not 2016)`. If nothing found
+is by the same author or has the same title, no paper is shown. This is evidence for you
+to judge, never an accusation.
 
 "Fabricated" needs proof: an identifier its own registry doesn't have, or cited pages
 that belong to other articles. A paper that just can't be found is "unverifiable",
